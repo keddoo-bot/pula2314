@@ -24,8 +24,8 @@ if not BOT_TOKEN:
 GUILD_ID = int(os.environ.get("GUILD_ID", "1585157440553619480"))
 
 ROLES = [
-    ("Member", discord.Color.from_rgb(149, 165, 166), discord.Permissions.none(), False),
-    ("Client", discord.Color.from_rgb(52, 152, 219), discord.Permissions.none(), False),
+    ("Member", discord.Color.from_rgb(149, 165, 166), discord.Permissions.none(), True),
+    ("Client", discord.Color.from_rgb(52, 152, 219), discord.Permissions.none(), True),
     ("Support", discord.Color.from_rgb(46, 204, 113), discord.Permissions(
         send_messages=True, read_message_history=True, attach_files=True, embed_links=True), True),
     ("Moderator", discord.Color.from_rgb(155, 89, 182), discord.Permissions(
@@ -37,7 +37,25 @@ ROLES = [
     ("Owner", discord.Color.from_rgb(231, 76, 60), discord.Permissions(administrator=True), True),
 ]
 
-POSITIONS = {"Member": 1, "Client": 2, "Support": 3, "Moderator": 4, "Admin": 5, "Owner": 6}
+# Customer roles: granted by staff from tickets or the staff role panel.
+LIFETIME_ROLE_NAME = "Lifetime User"
+PURCHASE_ROLES = [
+    ("Lifetime User", discord.Color.from_rgb(87, 242, 135)),
+    ("Steam-Gen-User", discord.Color.from_rgb(59, 130, 246)),
+    ("Steam-NFA-User", discord.Color.from_rgb(96, 165, 250)),
+    ("HWID-Spoofer-User", discord.Color.from_rgb(46, 204, 113)),
+    ("Reported-HWID-Spoofer-User", discord.Color.from_rgb(34, 197, 94)),
+    ("ROBRUN-External-User", discord.Color.from_rgb(249, 115, 22)),
+    ("ROBRUN-Internal-User", discord.Color.from_rgb(251, 146, 60)),
+    ("Fortnite-External-User", discord.Color.from_rgb(168, 85, 247)),
+    ("Rust-External-User", discord.Color.from_rgb(239, 68, 68)),
+    ("Rust-Internal-User", discord.Color.from_rgb(220, 38, 38)),
+]
+PURCHASE_ROLE_NAMES = [name for name, _ in PURCHASE_ROLES]
+POSITIONS = {"Owner": 16, "Admin": 15, "Moderator": 14, "Support": 13,
+             "Client": 12, "Member": 11}
+for _pos, (_role_name, _role_color) in enumerate(reversed(PURCHASE_ROLES), start=1):
+    POSITIONS[_role_name] = _pos
 STAFF_ROLES = ["Owner", "Admin", "Moderator", "Support"]
 TICKET_CATEGORY = "🎫 TICKETS"
 TICKET_PANEL_CHANNEL = "🎫・open-ticket"
@@ -53,6 +71,8 @@ VOUCH_PANEL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vou
 PRODUCTS_CHANNEL = "📦・products"
 PRODUCTS_PANEL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "products_panel.json")
 STORE_URL = "https://keddooplm.netlify.app"
+ROLE_PANEL_CHANNEL = "📋・claimed-orders"
+ROLE_PANEL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "role_panel.json")
 GIVEAWAY_CHANNEL = "🎁・giveaways"
 GIVEAWAY_CHANNEL_ID = 0
 GIVEAWAY_PANEL_CHANNEL = "🎁・giveaway-panel"
@@ -307,6 +327,215 @@ def get_giveaway_panel_channel(guild):
 def get_products_channel(guild):
     ch = discord.utils.get(guild.text_channels, name=PRODUCTS_CHANNEL)
     return ch if isinstance(ch, discord.TextChannel) else None
+
+
+def get_purchase_role_options():
+    return [discord.SelectOption(label=name, value=name) for name in PURCHASE_ROLE_NAMES]
+
+
+async def resolve_member(guild, user_id):
+    try:
+        uid = int(user_id)
+    except (TypeError, ValueError):
+        return None
+    member = guild.get_member(uid)
+    if member is not None:
+        return member
+    try:
+        return await guild.fetch_member(uid)
+    except discord.HTTPException:
+        return None
+
+
+async def apply_purchase_roles(guild, member, role_names, add, actor=None):
+    roles = []
+    for name in dict.fromkeys(role_names):
+        if name not in PURCHASE_ROLE_NAMES:
+            continue
+        role = discord.utils.get(guild.roles, name=name)
+        if role is not None:
+            roles.append(role)
+    if not roles:
+        return []
+    actor_name = getattr(actor, "name", None) or "staff"
+    reason = f"Purchase roles {'added' if add else 'removed'} by {actor_name}"
+    if add:
+        await member.add_roles(*roles, reason=reason)
+    else:
+        await member.remove_roles(*roles, reason=reason)
+    return roles
+
+
+async def finish_purchase_roles(interaction, target_id, role_names, add):
+    if not has_staff(interaction.user):
+        await interaction.response.send_message(
+            "Only staff can manage purchase roles.", ephemeral=True)
+        return
+    guild = interaction.guild
+    if guild is None:
+        await interaction.response.send_message("This only works on a server.", ephemeral=True)
+        return
+    if not role_names:
+        await interaction.response.send_message(
+            "Select at least one role first.", ephemeral=True)
+        return
+    member = await resolve_member(guild, target_id)
+    if member is None:
+        await interaction.response.send_message(
+            "That member is no longer on the server.", ephemeral=True)
+        return
+    try:
+        applied = await apply_purchase_roles(
+            guild, member, role_names, add, interaction.user)
+    except discord.HTTPException:
+        await interaction.response.send_message(
+            "Couldn't update the roles. Make sure my role is above the customer roles "
+            "in Server Settings → Roles.", ephemeral=True)
+        return
+    if not applied:
+        await interaction.response.send_message(
+            "Those roles don't exist yet. Restart the bot once so it creates them.",
+            ephemeral=True)
+        return
+    mentions = ", ".join(r.mention for r in applied)
+    if add:
+        text = f"✅ Added {mentions} to {member.mention}."
+    else:
+        text = f"🗑️ Removed {mentions} from {member.mention}."
+    await interaction.response.send_message(text, ephemeral=True)
+
+
+class TicketRoleView(discord.ui.View):
+    def __init__(self, target_id):
+        super().__init__(timeout=300)
+        self.target_id = int(target_id)
+        self.selected = []
+        roles = discord.ui.Select(
+            placeholder="Select the role(s) this customer bought",
+            min_values=1,
+            max_values=len(PURCHASE_ROLE_NAMES),
+            options=get_purchase_role_options(),
+        )
+        roles.callback = self.pick_roles
+        self.add_item(roles)
+        assign = discord.ui.Button(
+            label="Assign Roles",
+            emoji="✅",
+            style=discord.ButtonStyle.success,
+        )
+        assign.callback = self.assign
+        self.add_item(assign)
+        remove = discord.ui.Button(
+            label="Remove Roles",
+            emoji="🗑️",
+            style=discord.ButtonStyle.danger,
+        )
+        remove.callback = self.remove
+        self.add_item(remove)
+
+    async def pick_roles(self, interaction: discord.Interaction):
+        self.selected = list((interaction.data or {}).get("values", []))
+        await interaction.response.defer()
+
+    async def assign(self, interaction: discord.Interaction):
+        await finish_purchase_roles(interaction, self.target_id, self.selected, True)
+
+    async def remove(self, interaction: discord.Interaction):
+        await finish_purchase_roles(interaction, self.target_id, self.selected, False)
+
+
+class RolePanelView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+        self._users = {}
+        self._roles = {}
+        users = discord.ui.UserSelect(
+            placeholder="1. Select the member",
+            min_values=1,
+            max_values=1,
+            custom_id="role_panel_user",
+        )
+        users.callback = self.pick_user
+        self.add_item(users)
+        roles = discord.ui.Select(
+            placeholder="2. Select the purchased role(s)",
+            min_values=1,
+            max_values=len(PURCHASE_ROLE_NAMES),
+            options=get_purchase_role_options(),
+            custom_id="role_panel_roles",
+        )
+        roles.callback = self.pick_roles
+        self.add_item(roles)
+        assign = discord.ui.Button(
+            label="Assign Roles",
+            emoji="✅",
+            style=discord.ButtonStyle.success,
+            custom_id="role_panel_assign",
+        )
+        assign.callback = self.assign
+        self.add_item(assign)
+        remove = discord.ui.Button(
+            label="Remove Roles",
+            emoji="🗑️",
+            style=discord.ButtonStyle.danger,
+            custom_id="role_panel_remove",
+        )
+        remove.callback = self.remove
+        self.add_item(remove)
+
+    @staticmethod
+    def _remember(store, key, value):
+        if len(store) >= 500:
+            store.clear()
+        store[key] = value
+
+    async def pick_user(self, interaction: discord.Interaction):
+        if not has_staff(interaction.user):
+            await interaction.response.send_message(
+                "Only staff can manage purchase roles.", ephemeral=True)
+            return
+        values = list((interaction.data or {}).get("values", []))
+        if values:
+            self._remember(self._users, interaction.user.id, values[0])
+        await interaction.response.defer()
+
+    async def pick_roles(self, interaction: discord.Interaction):
+        if not has_staff(interaction.user):
+            await interaction.response.send_message(
+                "Only staff can manage purchase roles.", ephemeral=True)
+            return
+        values = list((interaction.data or {}).get("values", []))
+        if values:
+            self._remember(self._roles, interaction.user.id, values)
+        await interaction.response.defer()
+
+    async def assign(self, interaction: discord.Interaction):
+        target = self._users.get(interaction.user.id)
+        roles = self._roles.get(interaction.user.id, [])
+        if target is None:
+            await interaction.response.send_message(
+                "Select the member first.", ephemeral=True)
+            return
+        await finish_purchase_roles(interaction, target, roles, True)
+
+    async def remove(self, interaction: discord.Interaction):
+        target = self._users.get(interaction.user.id)
+        roles = self._roles.get(interaction.user.id, [])
+        if target is None:
+            await interaction.response.send_message(
+                "Select the member first.", ephemeral=True)
+            return
+        await finish_purchase_roles(interaction, target, roles, False)
+
+
+_ROLE_PANEL_VIEW = None
+
+
+def get_role_panel_view():
+    global _ROLE_PANEL_VIEW
+    if _ROLE_PANEL_VIEW is None:
+        _ROLE_PANEL_VIEW = RolePanelView()
+    return _ROLE_PANEL_VIEW
 
 
 class TicketPanelView(discord.ui.View):
@@ -711,6 +940,12 @@ class TicketActionView(discord.ui.View):
             disabled=claim_disabled,
         )
         claim.callback = self.claim_ticket
+        roles = discord.ui.Button(
+            label="🎭 Assign Roles",
+            style=discord.ButtonStyle.primary,
+            custom_id="ticket_roles",
+        )
+        roles.callback = self.assign_roles
         close = discord.ui.Button(
             label="🔒 Close Ticket",
             style=discord.ButtonStyle.danger,
@@ -718,7 +953,32 @@ class TicketActionView(discord.ui.View):
         )
         close.callback = self.close_ticket
         self.add_item(claim)
+        self.add_item(roles)
         self.add_item(close)
+
+    async def assign_roles(self, interaction: discord.Interaction):
+        channel = interaction.channel
+        uid, _ = parse_topic(getattr(channel, "topic", None))
+        if not has_staff(interaction.user):
+            await interaction.response.send_message(
+                "Only staff can assign purchase roles.", ephemeral=True)
+            return
+        if uid is None:
+            await interaction.response.send_message(
+                "This channel is not a valid ticket.", ephemeral=True)
+            return
+        guild = interaction.guild
+        member = await resolve_member(guild, uid)
+        if member is None:
+            await interaction.response.send_message(
+                "The ticket owner is no longer on the server.", ephemeral=True)
+            return
+        await interaction.response.send_message(
+            f"Select what **{member.display_name}** bought, then click "
+            "**Assign Roles** or **Remove Roles**.",
+            view=TicketRoleView(int(uid)),
+            ephemeral=True,
+        )
 
     async def claim_ticket(self, interaction: discord.Interaction):
         channel = interaction.channel
@@ -1505,11 +1765,79 @@ async def ensure_store_message(guild):
         pass
 
 
+def get_role_panel_channel(guild):
+    return discord.utils.get(guild.text_channels, name=ROLE_PANEL_CHANNEL)
+
+
+def build_role_panel_embed():
+    embed = discord.Embed(
+        title="🎭 Purchase Roles — Staff Panel",
+        description=(
+            "Give or remove customer roles after a purchase.\n\n"
+            "1. Select the member.\n"
+            "2. Select the role(s) they bought.\n"
+            "3. Click **Assign Roles** or **Remove Roles**.\n\n"
+            "**Customer roles:**\n"
+            + "\n".join(f"• {name}" for name in PURCHASE_ROLE_NAMES)
+            + "\n\nIn tickets, staff can use the **Assign Roles** button on the ticket message instead."
+        ),
+        color=discord.Color.from_rgb(155, 89, 182),
+    )
+    embed.set_footer(text="keddoo.plm • Purchase Roles")
+    return embed
+
+
+async def ensure_role_panel(guild):
+    ch = get_role_panel_channel(guild)
+    if ch is None:
+        print("[!] role panel channel not found")
+        return
+    embed = build_role_panel_embed()
+    view = get_role_panel_view()
+
+    msg = None
+    if os.path.exists(ROLE_PANEL_FILE):
+        try:
+            with open(ROLE_PANEL_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            msg = await ch.fetch_message(int(data.get("message_id", 0)))
+        except Exception:
+            msg = None
+    if msg is None:
+        try:
+            async for m in ch.history(limit=50):
+                if m.author != client.user or not m.components:
+                    continue
+                found = any(
+                    getattr(c, "custom_id", "") == "role_panel_assign"
+                    for row in m.components for c in row.children
+                )
+                if found:
+                    msg = m
+                    break
+        except Exception:
+            pass
+    if msg is None:
+        msg = await ch.send(embed=embed, view=view)
+        print(f"[+] purchase role panel sent to #{ROLE_PANEL_CHANNEL}")
+    else:
+        await msg.edit(embed=embed, view=view)
+        print("[=] purchase role panel updated")
+    with open(ROLE_PANEL_FILE, "w", encoding="utf-8") as f:
+        json.dump({"channel_id": ch.id, "message_id": msg.id}, f)
+    try:
+        await msg.pin(reason="Purchase role panel")
+    except discord.HTTPException:
+        pass
+
+
 async def setup(guild):
     print("\n=== ROLES ===")
     roles = {}
     for name, color, perms, hoist in ROLES:
         roles[name] = await ensure_role(guild, name, color, perms, hoist)
+    for name, color in PURCHASE_ROLES:
+        roles[name] = await ensure_role(guild, name, color, discord.Permissions.none(), True)
     try:
         bot_role = guild.me.top_role if guild.me else None
         max_pos = len(guild.roles) - 1
@@ -1557,6 +1885,7 @@ async def setup(guild):
     await ensure_vouch_panel(guild)
     await ensure_giveaway_panel(guild)
     await ensure_giveaway_teaser(guild)
+    await ensure_role_panel(guild)
 
     try:
         await guild.edit(
@@ -1579,6 +1908,7 @@ async def on_ready():
     client.add_view(VerifyView())
     client.add_view(VouchPanelView())
     client.add_view(GiveawayPanelView())
+    client.add_view(get_role_panel_view())
     if not _giveaways_restored:
         _giveaways_restored = True
         restore_giveaways()
