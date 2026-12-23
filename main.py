@@ -1,0 +1,1030 @@
+import asyncio
+import io
+import json
+import os
+import re
+import sys
+import time
+
+import discord
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
+BOT_TOKEN = os.environ.get("DISCORD_TOKEN", "").strip()
+if not BOT_TOKEN:
+    _token_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "token.txt")
+    if os.path.exists(_token_file):
+        with open(_token_file, "r", encoding="utf-8") as _f:
+            BOT_TOKEN = _f.read().strip()
+GUILD_ID = int(os.environ.get("GUILD_ID", "1585157440553619480"))
+
+ROLES = [
+    ("Member", discord.Color.from_rgb(149, 165, 166), discord.Permissions.none(), False),
+    ("Client", discord.Color.from_rgb(52, 152, 219), discord.Permissions.none(), False),
+    ("Support", discord.Color.from_rgb(46, 204, 113), discord.Permissions(
+        send_messages=True, read_message_history=True, attach_files=True, embed_links=True), True),
+    ("Moderator", discord.Color.from_rgb(155, 89, 182), discord.Permissions(
+        kick_members=True, manage_messages=True, moderate_members=True, view_audit_log=True), True),
+    ("Admin", discord.Color.from_rgb(230, 126, 34), discord.Permissions(
+        manage_channels=True, manage_roles=True, manage_messages=True, manage_webhooks=True,
+        kick_members=True, ban_members=True, moderate_members=True,
+        view_audit_log=True, manage_nicknames=True), True),
+    ("Owner", discord.Color.from_rgb(231, 76, 60), discord.Permissions(administrator=True), True),
+]
+
+POSITIONS = {"Member": 1, "Client": 2, "Support": 3, "Moderator": 4, "Admin": 5, "Owner": 6}
+STAFF_ROLES = ["Owner", "Admin", "Moderator", "Support"]
+TICKET_CATEGORY = "🎫 TICKETS"
+TICKET_PANEL_CHANNEL = "🎫・open-ticket"
+PANEL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ticket_panel.json")
+VERIFY_CATEGORY = "✅ VERIFICATION"
+VERIFY_CHANNEL = "✅・verify"
+VERIFY_PANEL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "verify_panel.json")
+CONTENT_ROLES = ["Member", "Client", "Support", "Moderator", "Admin", "Owner"]
+READONLY_ROLES = ["Member", "Client"]
+
+CATEGORY_ALIASES = {
+    "✅ VERIFICATION": ["✅ VERIFICARE"],
+    "🎫 SUPPORT": ["🎫 SUPORT"],
+    "💬 COMMUNITY": ["💬 COMUNITATE"],
+}
+CHANNEL_ALIASES = {
+    "✅・verify": ["✅・verifica"],
+    "📢・announcements": ["📢・anunturi"],
+    "📜・rules": ["📜・regulament"],
+    "💲・pricing": ["💲・preturi"],
+    "💳・payments": ["💳・plati"],
+    "📦・products": ["📦・produse"],
+    "🎫・open-ticket": ["🎫・deschide-ticket"],
+    "📋・claimed-orders": ["📋・comenzi-preluate"],
+}
+
+PUBLIC_STRUCTURE = [
+    ("📢 INFO", [
+        ("📢・announcements", "readonly"),
+        ("📜・rules", "readonly"),
+        ("💲・pricing", "readonly"),
+        ("💳・payments", "readonly"),
+        ("👋・welcome", "readonly"),
+    ]),
+    ("🛒 SHOP", [
+        ("📦・products", "readonly"),
+        ("⭐・vouches", "react"),
+    ]),
+    ("🎫 SUPPORT", [
+        ("🎫・open-ticket", "readonly"),
+    ]),
+    ("💬 COMMUNITY", [
+        ("💬・general", "open"),
+        ("🗣️・off-topic", "open"),
+    ]),
+]
+
+STAFF_CATEGORY = ("🔒 STAFF", [
+    "💼・staff-chat",
+    "📋・claimed-orders",
+    "📁・logs",
+])
+
+WELCOME_CHANNEL = "👋・welcome"
+RULES_CHANNEL = "📜・rules"
+RULES_PANEL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rules_panel.json")
+VOICE_CATEGORY = ("🔊 VOICE", [
+    "🔊・Room 1",
+    "🔊・Room 2",
+    "🔊・Room 3",
+    "🔊・Room 4",
+    "🔊・Room 5",
+])
+
+intents = discord.Intents.default()
+intents.members = True
+client = discord.Client(intents=intents)
+_ready_done = False
+_health_task = None
+
+
+def get_public_url():
+    for key in ("PUBLIC_URL", "RENDER_EXTERNAL_URL"):
+        value = os.environ.get(key, "").strip()
+        if value.startswith(("http://", "https://")):
+            return value.rstrip("/")
+    host = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "").strip()
+    if host:
+        return "https://" + host.rstrip("/")
+    return ""
+
+
+async def start_health_server():
+    port = int(os.environ.get("PORT", "0") or 0)
+    if port <= 0:
+        return
+    import aiohttp
+    from aiohttp import web
+
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    verify_page_path = os.path.join(base_dir, "verify.html")
+    icon_path = os.path.join(base_dir, "server_icon.png")
+    no_store = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+
+    try:
+        with open(icon_path, "rb") as f:
+            icon_bytes = f.read()
+    except OSError:
+        icon_bytes = b""
+
+    async def handle(request):
+        return web.Response(text="keddoo.plm bot online", status=200)
+
+    async def serve_icon(request):
+        if not icon_bytes:
+            return web.Response(status=404, text="Not found")
+        return web.Response(
+            body=icon_bytes,
+            content_type="image/png",
+            headers={"Cache-Control": "public, max-age=3600", "X-Content-Type-Options": "nosniff"},
+        )
+
+    async def serve_verify_page(request):
+        try:
+            with open(verify_page_path, "r", encoding="utf-8") as f:
+                body = f.read()
+        except OSError:
+            return web.Response(status=404, text="Verification page not found.")
+        return web.Response(
+            text=body, content_type="text/html", charset="utf-8", headers=no_store)
+
+    async def api_verify(request):
+        auth = request.headers.get("Authorization", "")
+        if not auth.lower().startswith("bearer "):
+            return web.json_response(
+                {"ok": False, "error": "Missing Discord access token."},
+                status=401, headers=no_store)
+        token = auth[7:].strip()
+        if not token or len(token) > 512:
+            return web.json_response(
+                {"ok": False, "error": "Invalid Discord access token."},
+                status=401, headers=no_store)
+
+        guild = client.get_guild(GUILD_ID)
+        if guild is None:
+            return web.json_response(
+                {"ok": False, "error": "The bot is still starting. Please try again in a few seconds."},
+                status=503, headers=no_store)
+
+        try:
+            timeout = aiohttp.ClientTimeout(total=15)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get(
+                        "https://discord.com/api/v10/users/@me",
+                        headers={
+                            "Authorization": f"Bearer {token}",
+                            "User-Agent": "DiscordBot (keddoo-verify, 1.0)",
+                        }) as resp:
+                    if resp.status != 200:
+                        return web.json_response(
+                            {"ok": False, "error": "Your Discord login expired or is invalid. Please try again."},
+                            status=401, headers=no_store)
+                    user = await resp.json()
+        except Exception:
+            return web.json_response(
+                {"ok": False, "error": "Could not reach Discord right now. Please try again."},
+                status=502, headers=no_store)
+
+        uid_raw = str(user.get("id", ""))
+        if not uid_raw.isdigit():
+            return web.json_response(
+                {"ok": False, "error": "Invalid Discord account data."},
+                status=400, headers=no_store)
+        uid = int(uid_raw)
+
+        member = guild.get_member(uid)
+        if member is None:
+            try:
+                member = await guild.fetch_member(uid)
+            except discord.NotFound:
+                return web.json_response(
+                    {"ok": False, "error": "You are not a member of this Discord server. Join the server first, then verify."},
+                    status=403, headers=no_store)
+            except discord.HTTPException:
+                return web.json_response(
+                    {"ok": False, "error": "Could not load your server profile. Please try again."},
+                    status=502, headers=no_store)
+
+        member_role = discord.utils.get(guild.roles, name="Member")
+        if member_role is None:
+            return web.json_response(
+                {"ok": False, "error": "The Member role is missing. Please contact an admin."},
+                status=500, headers=no_store)
+
+        already = member_role in member.roles
+        if not already:
+            try:
+                await member.add_roles(member_role, reason="Verification via website")
+            except discord.Forbidden:
+                return web.json_response(
+                    {"ok": False, "error": "The bot does not have permission to assign the Member role."},
+                    status=500, headers=no_store)
+            except discord.HTTPException:
+                return web.json_response(
+                    {"ok": False, "error": "Could not assign the Member role. Please try again."},
+                    status=500, headers=no_store)
+
+        display_name = user.get("global_name") or user.get("username") or "there"
+        state_note = "already verified" if already else "verified"
+        print(f"[+] website verification: {display_name} ({uid}) {state_note}")
+        return web.json_response(
+            {"ok": True, "already": already, "username": display_name},
+            status=200, headers=no_store)
+
+    app = web.Application()
+    app.router.add_get("/", handle)
+    app.router.add_get("/health", handle)
+    app.router.add_get("/verify", serve_verify_page)
+    app.router.add_get("/verify/", serve_verify_page)
+    app.router.add_get("/assets/server-icon.png", serve_icon)
+    app.router.add_get("/favicon.ico", serve_icon)
+    app.router.add_post("/api/verify", api_verify)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", port)
+    await site.start()
+    print(f"[+] web server listening on port {port} (health + /verify)")
+
+
+def has_staff(member):
+    perms = getattr(member, "guild_permissions", None)
+    if perms is not None and perms.administrator:
+        return True
+    return any(role.name in STAFF_ROLES for role in getattr(member, "roles", []))
+
+
+def parse_topic(topic):
+    if not topic or not topic.startswith("ticket:"):
+        return None, None
+    uid = topic.split("|")[0].split(":", 1)[1]
+    claimed = None
+    for part in topic.split("|")[1:]:
+        if part.startswith("claimed:"):
+            claimed = part.split(":", 1)[1]
+    return uid, claimed
+
+
+class TicketPanelView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+        button = discord.ui.Button(
+            label="📩 Open Ticket",
+            style=discord.ButtonStyle.success,
+            custom_id="ticket_open",
+        )
+        button.callback = self.open_ticket
+        self.add_item(button)
+
+    async def open_ticket(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        guild = interaction.guild
+        if guild is None:
+            await interaction.followup.send("Commands only work on a server.")
+            return
+
+        for ch in guild.text_channels:
+            uid, _ = parse_topic(ch.topic)
+            if uid == str(interaction.user.id):
+                await interaction.followup.send(f"You already have a ticket open: {ch.mention}")
+                return
+
+        category = discord.utils.get(guild.categories, name=TICKET_CATEGORY) or None
+        overwrites = {
+            guild.default_role: discord.PermissionOverwrite(view_channel=False),
+            interaction.user: discord.PermissionOverwrite(
+                view_channel=True, send_messages=True, read_message_history=True,
+                attach_files=True, embed_links=True, add_reactions=True),
+        }
+        for role_name in STAFF_ROLES:
+            role = discord.utils.get(guild.roles, name=role_name)
+            if role is not None:
+                overwrites[role] = discord.PermissionOverwrite(
+                    view_channel=True, send_messages=True, read_message_history=True,
+                    attach_files=True, embed_links=True)
+
+        base = f"ticket-{interaction.user.name}".lower()
+        base = re.sub(r"[^a-z0-9._-]", "", base)[:80] or "ticket"
+        name = base
+        if discord.utils.get(guild.text_channels, name=name):
+            name = f"{base}-{interaction.user.id % 10000}"
+
+        try:
+            channel = await guild.create_text_channel(
+                name=name, category=category, overwrites=overwrites,
+                topic=f"ticket:{interaction.user.id}", reason="New ticket")
+        except discord.Forbidden:
+            await interaction.followup.send("I don't have permission to create the ticket channel.")
+            return
+
+        embed = discord.Embed(
+            title="🎫 New Ticket",
+            description=(f"Hey {interaction.user.mention}!\n\n"
+                         "Describe which product you want, the quantity and your preferred payment method.\n"
+                         "A staff member will claim your ticket as soon as possible."),
+            color=discord.Color.from_rgb(46, 204, 113),
+        )
+        support_role = discord.utils.get(guild.roles, name="Support")
+        ping = interaction.user.mention + (f" <@&{support_role.id}>" if support_role else "")
+        await channel.send(content=ping, embed=embed, view=TicketActionView())
+        await interaction.followup.send(f"Ticket opened: {channel.mention}")
+
+
+class VerifyLinkView(discord.ui.View):
+    def __init__(self, url):
+        super().__init__(timeout=None)
+        self.add_item(discord.ui.Button(
+            label="Verify",
+            style=discord.ButtonStyle.link,
+            url=url,
+        ))
+
+
+class VerifyView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+        button = discord.ui.Button(
+            label="Verify",
+            style=discord.ButtonStyle.secondary,
+            custom_id="verify_me",
+        )
+        button.callback = self.verify
+        self.add_item(button)
+
+    async def verify(self, interaction: discord.Interaction):
+        guild = interaction.guild
+        if guild is None:
+            await interaction.response.send_message("This only works on a server.", ephemeral=True)
+            return
+        member_role = discord.utils.get(guild.roles, name="Member")
+        if member_role is None:
+            await interaction.response.send_message(
+                "The Member role doesn't exist yet. Ask an admin.", ephemeral=True)
+            return
+        if member_role in interaction.user.roles:
+            await interaction.response.send_message(
+                "You are already verified! ✅", ephemeral=True)
+            return
+        try:
+            await interaction.user.add_roles(member_role, reason="Verification")
+        except discord.HTTPException:
+            await interaction.response.send_message(
+                "Couldn't assign the role. Ask an admin.", ephemeral=True)
+            return
+        success_view = discord.ui.View()
+        success_view.add_item(discord.ui.Button(
+            label="Open Discord",
+            style=discord.ButtonStyle.link,
+            url="https://discord.com/channels/1585157440553619480/1585162262870495384",
+        ))
+        await interaction.response.send_message(
+            "### ✅ Success\nYou have successfully verified in **keddoo.plm**!\n"
+            "You can close this page and go back to Discord.",
+            ephemeral=True,
+            view=success_view,
+        )
+
+
+class TicketActionView(discord.ui.View):
+    def __init__(self, claim_disabled=False):
+        super().__init__(timeout=None)
+        claim = discord.ui.Button(
+            label="🙋 Claim Ticket",
+            style=discord.ButtonStyle.secondary,
+            custom_id="ticket_claim",
+            disabled=claim_disabled,
+        )
+        claim.callback = self.claim_ticket
+        close = discord.ui.Button(
+            label="🔒 Close Ticket",
+            style=discord.ButtonStyle.danger,
+            custom_id="ticket_close",
+        )
+        close.callback = self.close_ticket
+        self.add_item(claim)
+        self.add_item(close)
+
+    async def claim_ticket(self, interaction: discord.Interaction):
+        channel = interaction.channel
+        uid, claimed = parse_topic(getattr(channel, "topic", None))
+        if not has_staff(interaction.user):
+            await interaction.response.send_message(
+                "Only staff can claim a ticket.", ephemeral=True)
+            return
+        if uid is None:
+            await interaction.response.send_message(
+                "This channel is not a valid ticket.", ephemeral=True)
+            return
+        if claimed:
+            await interaction.response.send_message(
+                f"This ticket was already claimed by <@{claimed}>.", ephemeral=True)
+            return
+        await channel.edit(topic=f"ticket:{uid}|claimed:{interaction.user.id}")
+        embed = discord.Embed(
+            title="🎫 Ticket Claimed",
+            description=f"Ticket opened by <@{uid}>.\nClaimed by {interaction.user.mention}.",
+            color=discord.Color.from_rgb(230, 126, 34),
+        )
+        await interaction.response.edit_message(embed=embed, view=TicketActionView(claim_disabled=True))
+
+    async def close_ticket(self, interaction: discord.Interaction):
+        channel = interaction.channel
+        uid, _ = parse_topic(getattr(channel, "topic", None))
+        staff = has_staff(interaction.user)
+        if not (staff or (uid is not None and uid == str(interaction.user.id))):
+            await interaction.response.send_message(
+                "You don't have permission to close this ticket.", ephemeral=True)
+            return
+        await interaction.response.send_message(
+            f"🔒 Ticket closed by {interaction.user.mention}. Channel will be deleted in 3 seconds...")
+        await asyncio.sleep(1)
+        try:
+            await send_transcript(channel, interaction.guild, interaction.user)
+        except Exception:
+            pass
+        await asyncio.sleep(2)
+        try:
+            await channel.delete(reason=f"Ticket closed by {interaction.user}")
+        except Exception:
+            pass
+
+
+async def send_transcript(channel, guild, closer):
+    logs = discord.utils.get(guild.text_channels, name="📁・logs") or \
+        discord.utils.get(guild.text_channels, name="logs")
+    if logs is None:
+        return
+    lines = [f"Ticket transcript: #{channel.name}", f"Closed by: {closer}", "-" * 40]
+    async for m in channel.history(limit=500, oldest_first=True):
+        ts = m.created_at.strftime("%Y-%m-%d %H:%M")
+        content = m.content or ""
+        atts = " ".join(a.url for a in m.attachments)
+        if atts:
+            content = f"{content} [files: {atts}]"
+        lines.append(f"[{ts}] {m.author}: {content}")
+    data = "\n".join(lines).encode("utf-8")
+    await logs.send(file=discord.File(fp=io.BytesIO(data), filename=f"{channel.name}.txt"))
+
+
+async def ensure_role(guild, name, color, perms, hoist):
+    role = discord.utils.get(guild.roles, name=name)
+    if role is None:
+        role = await guild.create_role(name=name, colour=color, permissions=perms, hoist=hoist, reason="Auto setup")
+        print(f"  [+] role created: {name}")
+    else:
+        await role.edit(colour=color, permissions=perms, hoist=hoist, reason="Auto setup")
+        print(f"  [=] role exists: {name}")
+    return role
+
+
+def same_overwrites(ch, overwrites):
+    if overwrites is None:
+        return True
+    current = dict(ch.overwrites)
+    if set(current.keys()) != set(overwrites.keys()):
+        return False
+    return all(current[k] == v for k, v in overwrites.items())
+
+
+async def ensure_category(guild, name, overwrites=None):
+    cat = discord.utils.get(guild.categories, name=name)
+    if cat is None:
+        old_name = None
+        for old in CATEGORY_ALIASES.get(name, []):
+            cat = discord.utils.get(guild.categories, name=old)
+            if cat is not None:
+                old_name = old
+                break
+        if cat is not None:
+            kwargs = {"name": name, "reason": "Auto setup"}
+            if overwrites is not None:
+                kwargs["overwrites"] = overwrites
+            cat = await cat.edit(**kwargs)
+            print(f"[~] category renamed: {old_name} -> {name}")
+            return cat
+        kwargs = {"name": name, "reason": "Auto setup"}
+        if overwrites is not None:
+            kwargs["overwrites"] = overwrites
+        cat = await guild.create_category(**kwargs)
+        print(f"[+] category created: {name}")
+    else:
+        if overwrites is not None and not same_overwrites(cat, overwrites):
+            await cat.edit(overwrites=overwrites, reason="Auto setup")
+        print(f"[=] category exists: {name}")
+    return cat
+
+
+async def ensure_text_channel(guild, name, category, overwrites=None):
+    ch = discord.utils.get(guild.text_channels, name=name)
+    if ch is None:
+        old_name = None
+        for old in CHANNEL_ALIASES.get(name, []):
+            ch = discord.utils.get(guild.text_channels, name=old)
+            if ch is not None:
+                old_name = old
+                break
+        if ch is not None:
+            kwargs = {"name": name, "category": category, "reason": "Auto setup"}
+            if overwrites is not None:
+                kwargs["overwrites"] = overwrites
+            ch = await ch.edit(**kwargs)
+            print(f"  [~] channel renamed: {old_name} -> #{name}")
+            return ch
+        kwargs = {"name": name, "category": category, "reason": "Auto setup"}
+        if overwrites is not None:
+            kwargs["overwrites"] = overwrites
+        ch = await guild.create_text_channel(**kwargs)
+        print(f"  [+] channel created: #{name}")
+    else:
+        changed = False
+        if ch.category_id != category.id:
+            await ch.edit(category=category, reason="Auto setup")
+            changed = True
+        if overwrites is not None and not same_overwrites(ch, overwrites):
+            try:
+                await ch.edit(overwrites=overwrites, reason="Auto setup")
+                changed = True
+            except discord.HTTPException as exc:
+                print(f"  [!] couldn't lock overwrites on #{name}: {exc}")
+        print(f"  [=] channel exists: #{name}" + (" (updated)" if changed else ""))
+    return ch
+
+
+async def remove_default_channels(guild):
+    for cat_name in ("Text channels", "Voice channels"):
+        cat = discord.utils.get(guild.categories, name=cat_name)
+        if cat is not None:
+            try:
+                await cat.delete(reason="Auto setup: default category cleanup")
+                print(f"[-] removed default category: {cat_name}")
+            except discord.HTTPException as exc:
+                print(f"[!] couldn't remove category {cat_name}: {exc}")
+    for ch in list(guild.text_channels) + list(guild.voice_channels):
+        if ch.category is None and ch.name in ("general", "General"):
+            try:
+                await ch.delete(reason="Auto setup: default channel cleanup")
+                print(f"[-] removed default channel: #{ch.name}")
+            except discord.HTTPException as exc:
+                print(f"[!] couldn't remove channel #{ch.name}: {exc}")
+
+
+async def ensure_voice_channel(guild, name, category):
+    ch = discord.utils.get(guild.voice_channels, name=name)
+    if ch is None:
+        ch = await guild.create_voice_channel(name=name, category=category, reason="Auto setup")
+        print(f"  [+] voice channel created: {name}")
+    else:
+        if ch.category_id != category.id:
+            await ch.edit(category=category, reason="Auto setup")
+        print(f"  [=] voice channel exists: {name}")
+    return ch
+
+
+def content_category_overwrites(guild, roles):
+    ow = {guild.default_role: discord.PermissionOverwrite(view_channel=False)}
+    for rn in CONTENT_ROLES:
+        role = roles.get(rn) or discord.utils.get(guild.roles, name=rn)
+        if role is not None:
+            ow[role] = discord.PermissionOverwrite(view_channel=True)
+    return ow
+
+
+LOCKED_OUT = discord.PermissionOverwrite(
+    view_channel=False, send_messages=False, read_message_history=False,
+    add_reactions=False, attach_files=False, embed_links=False,
+    mention_everyone=False, send_tts_messages=False)
+
+
+def public_overwrites(guild, mode, roles=None):
+    roles = roles or {}
+    if mode == "open":
+        chat = discord.PermissionOverwrite(
+            view_channel=True, read_message_history=True, send_messages=True,
+            add_reactions=True, attach_files=True, embed_links=True)
+        ow = {guild.default_role: LOCKED_OUT}
+        for rn in CONTENT_ROLES:
+            role = roles.get(rn) or discord.utils.get(guild.roles, name=rn)
+            if role is not None:
+                ow[role] = chat
+        return ow
+    if mode == "react":
+        perm = discord.PermissionOverwrite(
+            view_channel=True, read_message_history=True, send_messages=False, add_reactions=True)
+    else:
+        perm = discord.PermissionOverwrite(
+            view_channel=True, read_message_history=True, send_messages=False, add_reactions=False)
+    ow = {guild.default_role: discord.PermissionOverwrite(view_channel=False)}
+    for rn in READONLY_ROLES:
+        role = roles.get(rn) or discord.utils.get(guild.roles, name=rn)
+        if role is not None:
+            ow[role] = perm
+    return ow
+
+
+def staff_overwrites(guild, roles):
+    ow = {guild.default_role: discord.PermissionOverwrite(view_channel=False)}
+    for rn in STAFF_ROLES:
+        ow[roles[rn]] = discord.PermissionOverwrite(
+            view_channel=True, send_messages=True, read_message_history=True,
+            attach_files=True, embed_links=True)
+    return ow
+
+
+async def ensure_panel(guild):
+    ch = discord.utils.get(guild.text_channels, name=TICKET_PANEL_CHANNEL)
+    if ch is None:
+        print("[!] ticket panel channel not found")
+        return
+    embed = discord.Embed(
+        title="🎫 Support & Orders",
+        description=("Click the button below to open a ticket.\n\n"
+                     "A private channel will be created, visible only to you and staff.\n\n"
+                     "• Orders and product delivery\n"
+                     "• Questions about products\n"
+                     "• After-sales support"),
+        color=discord.Color.from_rgb(46, 204, 113),
+    )
+    embed.set_footer(text="One open ticket per user.")
+    view = TicketPanelView()
+
+    msg = None
+    if os.path.exists(PANEL_FILE):
+        try:
+            with open(PANEL_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            msg = await ch.fetch_message(int(data.get("message_id", 0)))
+        except Exception:
+            msg = None
+    if msg is None:
+        try:
+            async for m in ch.history(limit=50):
+                if m.author != client.user or not m.components:
+                    continue
+                found = any(
+                    getattr(c, "custom_id", "") == "ticket_open"
+                    for row in m.components for c in row.children
+                )
+                if found:
+                    msg = m
+                    break
+        except Exception:
+            pass
+    if msg is None:
+        msg = await ch.send(embed=embed, view=view)
+        print(f"[+] ticket panel sent to #{TICKET_PANEL_CHANNEL}")
+    else:
+        await msg.edit(embed=embed, view=view)
+        print("[=] existing ticket panel updated")
+    with open(PANEL_FILE, "w", encoding="utf-8") as f:
+        json.dump({"channel_id": ch.id, "message_id": msg.id}, f)
+
+
+def build_rules_embed(guild, ticket_mention):
+    embed = discord.Embed(
+        title="📜 Server Rules",
+        description=(
+            "**1. Respect everyone.**\n"
+            "Be kind and respectful to all members and staff. No harassment, hate speech, "
+            "discrimination, insults or personal attacks.\n\n"
+            "**2. No NSFW or disturbing content.**\n"
+            "Pornography, gore, shock content and links to it are forbidden. Usernames, avatars, "
+            "banners, nicknames and statuses must stay clean.\n\n"
+            "**3. No inappropriate language.**\n"
+            "Excessive swearing, racism, toxic behavior or intentionally provoking others is not allowed.\n\n"
+            "**4. No spam or mass mentions.**\n"
+            "Do not flood messages, emojis or ping members/staff. Do not advertise other servers, "
+            "programs, websites or services — including in DMs.\n\n"
+            "**5. Use the right channels.**\n"
+            "Keep discussions in the correct channels. For orders, questions or support, "
+            f"open a ticket in {ticket_mention}.\n\n"
+            "**6. Follow Discord's Community Guidelines & Terms of Service.**\n"
+            "https://discord.com/guidelines\n"
+            "https://discord.com/terms\n\n"
+            "**7. Respect staff.**\n"
+            "Follow staff instructions. Breaking the rules may result in a warning, mute, kick or ban."
+        ),
+        color=discord.Color.from_rgb(230, 126, 34),
+    )
+    author = {"name": "keddoo.plm"}
+    if guild.icon:
+        author["icon_url"] = guild.icon.url
+    embed.set_author(**author)
+    embed.set_footer(text="keddoo.plm • Thanks for helping us keep our community safe!")
+    return embed
+
+
+async def ensure_rules(guild):
+    ch = discord.utils.get(guild.text_channels, name=RULES_CHANNEL)
+    if ch is None:
+        print("[!] rules channel not found")
+        return
+    ticket = discord.utils.get(guild.text_channels, name=TICKET_PANEL_CHANNEL)
+    ticket_mention = ticket.mention if ticket else "#🎫・open-ticket"
+    embed = build_rules_embed(guild, ticket_mention)
+
+    msg = None
+    if os.path.exists(RULES_PANEL_FILE):
+        try:
+            with open(RULES_PANEL_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            msg = await ch.fetch_message(int(data.get("message_id", 0)))
+        except Exception:
+            msg = None
+    if msg is None:
+        try:
+            async for m in ch.history(limit=50):
+                if m.author != client.user:
+                    continue
+                if any((e.title or "") == "📜 Server Rules" for e in m.embeds):
+                    msg = m
+                    break
+        except Exception:
+            pass
+    if msg is None:
+        msg = await ch.send(embed=embed)
+        print(f"[+] rules panel sent to #{RULES_CHANNEL}")
+    else:
+        await msg.edit(embed=embed)
+        print("[=] existing rules panel updated")
+    with open(RULES_PANEL_FILE, "w", encoding="utf-8") as f:
+        json.dump({"channel_id": ch.id, "message_id": msg.id}, f)
+
+
+async def ensure_verify(guild, roles):
+    verify_ow = {
+        guild.default_role: discord.PermissionOverwrite(
+            view_channel=True, read_message_history=True, send_messages=False, add_reactions=False),
+    }
+    cat = await ensure_category(guild, VERIFY_CATEGORY, verify_ow)
+    try:
+        await cat.edit(position=0, reason="Auto setup")
+    except discord.HTTPException:
+        pass
+    ch = await ensure_text_channel(guild, VERIFY_CHANNEL, cat, overwrites=None)
+    if ch is None:
+        return
+    embed = discord.Embed(
+        title="🔐 Verification Required",
+        description=("Please click the Verify button above to verify that you're not a bot "
+                     "and gain access to our Discord server.\n\n"
+                     "Thank you for helping us keep our community safe!"),
+        color=discord.Color.from_rgb(88, 101, 242),
+    )
+    public_url = get_public_url()
+    if public_url:
+        verify_url = f"{public_url}/verify"
+        view = VerifyLinkView(verify_url)
+        print(f"[i] verification button links to {verify_url}")
+    else:
+        view = VerifyView()
+        print("[i] PUBLIC_URL / RENDER_EXTERNAL_URL not set: Verify button uses interactive fallback.")
+
+    msg = None
+    if os.path.exists(VERIFY_PANEL_FILE):
+        try:
+            with open(VERIFY_PANEL_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            msg = await ch.fetch_message(int(data.get("message_id", 0)))
+        except Exception:
+            msg = None
+    if msg is None:
+        try:
+            async for m in ch.history(limit=50):
+                if m.author != client.user or not m.components:
+                    continue
+                found = any(
+                    getattr(c, "custom_id", "") == "verify_me" or getattr(c, "label", "") == "Verify"
+                    for row in m.components for c in row.children
+                )
+                if found:
+                    msg = m
+                    break
+        except Exception:
+            pass
+    if msg is None:
+        msg = await ch.send(embed=embed, view=view)
+        print(f"[+] verification panel sent to #{VERIFY_CHANNEL}")
+    else:
+        await msg.edit(embed=embed, view=view)
+        print("[=] existing verification panel updated")
+    with open(VERIFY_PANEL_FILE, "w", encoding="utf-8") as f:
+        json.dump({"channel_id": ch.id, "message_id": msg.id}, f)
+
+
+async def setup(guild):
+    print("\n=== ROLES ===")
+    roles = {}
+    for name, color, perms, hoist in ROLES:
+        roles[name] = await ensure_role(guild, name, color, perms, hoist)
+    try:
+        bot_role = guild.me.top_role if guild.me else None
+        max_pos = len(guild.roles) - 1
+        if bot_role is not None and not bot_role.is_default() and bot_role.position != max_pos:
+            try:
+                await guild.edit_role_positions(positions={bot_role: max_pos}, reason="Auto setup")
+            except discord.HTTPException:
+                pass
+        await guild.edit_role_positions(
+            positions={roles[n]: p for n, p in POSITIONS.items()}, reason="Auto setup")
+        print("[+] role order set")
+    except discord.HTTPException:
+        print("[!] couldn't set role order (move the bot role higher in Server Settings -> Roles)")
+
+    try:
+        owner = guild.owner or await guild.fetch_member(guild.owner_id)
+        if owner is not None and roles["Owner"] not in owner.roles:
+            await owner.add_roles(roles["Owner"], reason="Auto setup")
+            print("[+] Owner role assigned to the server owner")
+    except Exception:
+        pass
+
+    print("\n=== CHANNELS ===")
+    await remove_default_channels(guild)
+    await ensure_verify(guild, roles)
+
+    for cat_name, chans in PUBLIC_STRUCTURE:
+        cat = await ensure_category(guild, cat_name, content_category_overwrites(guild, roles))
+        for ch_name, mode in chans:
+            await ensure_text_channel(guild, ch_name, cat, public_overwrites(guild, mode, roles))
+
+    voice_cat = await ensure_category(guild, VOICE_CATEGORY[0], content_category_overwrites(guild, roles))
+    for vc_name in VOICE_CATEGORY[1]:
+        await ensure_voice_channel(guild, vc_name, voice_cat)
+
+    staff_cat = await ensure_category(guild, STAFF_CATEGORY[0], staff_overwrites(guild, roles))
+    for ch_name in STAFF_CATEGORY[1]:
+        await ensure_text_channel(guild, ch_name, staff_cat, overwrites=None)
+
+    await ensure_category(guild, TICKET_CATEGORY, staff_overwrites(guild, roles))
+    await ensure_panel(guild)
+    await ensure_rules(guild)
+
+    try:
+        await guild.edit(
+            verification_level=discord.VerificationLevel.medium,
+            explicit_content_filter=discord.ContentFilter.all_members,
+        )
+        print("\n[+] server verification settings updated")
+    except discord.Forbidden:
+        print("\n[!] couldn't update server settings")
+
+
+@client.event
+async def on_ready():
+    global _ready_done, _health_task
+    print(f"Logged in as {client.user} (ID: {client.user.id})")
+    if _health_task is None and os.environ.get("PORT"):
+        _health_task = asyncio.create_task(start_health_server())
+    client.add_view(TicketPanelView())
+    client.add_view(TicketActionView())
+    client.add_view(VerifyView())
+    if _ready_done:
+        return
+    guild = client.get_guild(GUILD_ID)
+    if guild is None:
+        print("[!] Server not found. Check GUILD_ID and that the bot is on the server.")
+        return
+    _ready_done = True
+    await setup(guild)
+    print("\n[+] Done! Bot stays online for tickets. Don't kick it while you want the ticket system.")
+    print("    Keep this window open (or host the bot) so the buttons keep working.")
+
+
+@client.event
+async def on_message(message):
+    if message.guild is None or message.guild.id != GUILD_ID:
+        return
+    if message.author.bot:
+        return
+    author = message.author
+    perms = getattr(author, "guild_permissions", None)
+    if perms is not None and perms.administrator:
+        return
+    if message.guild.owner_id == author.id:
+        return
+    role_names = {role.name for role in getattr(author, "roles", [])}
+    if role_names & set(CONTENT_ROLES):
+        return
+    parent = message.channel.category
+    if message.channel.name == VERIFY_CHANNEL or (parent is not None and parent.name == VERIFY_CATEGORY):
+        return
+    try:
+        await message.delete()
+    except discord.HTTPException:
+        pass
+    try:
+        await author.send(f"Please use the **{VERIFY_CHANNEL}** channel on **{message.guild.name}** and click Verify to unlock the server.")
+    except discord.HTTPException:
+        pass
+
+
+def find_welcome_image():
+    base = os.path.dirname(os.path.abspath(__file__))
+    for fname in sorted(os.listdir(base)):
+        low = fname.lower()
+        if low.startswith("welcome.") and low.rsplit(".", 1)[-1] in ("png", "jpg", "jpeg", "webp", "gif"):
+            return os.path.join(base, fname)
+    return None
+
+
+@client.event
+async def on_member_join(member):
+    guild = member.guild
+    if guild is None or guild.id != GUILD_ID:
+        return
+    ch = discord.utils.get(guild.text_channels, name=WELCOME_CHANNEL)
+    if ch is None:
+        return
+    verify_ch = discord.utils.get(guild.text_channels, name=VERIFY_CHANNEL)
+    step = f"\n• Verify in {verify_ch.mention} to unlock the server" if verify_ch else ""
+    embed = discord.Embed(
+        title="Welcome to keddoo.plm! 🎉",
+        description=(f"Hey {member.mention}, welcome to the server!\n\n"
+                     f"You are member **#{guild.member_count}**{step}\n"
+                     "• Open a ticket for orders or support\n"
+                     "• Read the rules and enjoy your stay"),
+        color=discord.Color.from_rgb(52, 152, 219),
+    )
+    embed.set_author(name=member.name, icon_url=member.display_avatar.url)
+    embed.set_thumbnail(url=member.display_avatar.url)
+    embed.set_footer(text="keddoo.plm Community")
+    img = find_welcome_image()
+    if img:
+        fname = os.path.basename(img)
+        embed.set_image(url=f"attachment://{fname}")
+        await ch.send(content=member.mention, embed=embed, file=discord.File(img, filename=fname))
+    else:
+        await ch.send(content=member.mention, embed=embed)
+
+
+def members_intent_enabled():
+    try:
+        import aiohttp
+    except Exception:
+        return False
+
+    async def probe():
+        intents = discord.Intents.default()
+        intents.members = True
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.ws_connect(
+                        "wss://gateway.discord.gg/?v=10&encoding=json", timeout=15) as ws:
+                    await ws.receive_json(timeout=15)
+                    await ws.send_json({"op": 2, "d": {
+                        "token": BOT_TOKEN,
+                        "intents": intents.value,
+                        "properties": {"os": "Windows", "browser": "KEDO", "device": "KEDO"},
+                    }})
+                    for _ in range(4):
+                        msg = await ws.receive(timeout=10)
+                        if msg.type == aiohttp.WSMsgType.TEXT:
+                            data = json.loads(msg.data)
+                            if data.get("op") == 0 and data.get("t") == "READY":
+                                return True
+                            if data.get("op") == 9:
+                                return False
+                        elif msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSING, aiohttp.WSMsgType.CLOSED):
+                            return False
+        except Exception:
+            return False
+        return False
+
+    ok = asyncio.run(probe())
+    time.sleep(6)
+    return ok
+
+
+def run_without_members_intent():
+    global client
+    fallback = discord.Client(intents=discord.Intents.default())
+    for handler in (on_ready, on_member_join, on_message):
+        fallback.event(handler)
+    client = fallback
+    print("[!] SERVER MEMBERS INTENT is OFF in the Developer Portal.")
+    print("    Running without it: verify + ticket buttons work, welcome-on-join is skipped.")
+    print("    To enable welcome messages: Developer Portal -> KEDO -> Bot ->")
+    print("    Privileged Gateway Intents -> SERVER MEMBERS INTENT -> Save -> restart.")
+    client.run(BOT_TOKEN)
+
+
+if __name__ == "__main__":
+    if BOT_TOKEN.startswith("PUNE") or not GUILD_ID:
+        print("Set DISCORD_TOKEN and GUILD_ID (environment variables or directly in script).")
+    else:
+        if members_intent_enabled():
+            print("[+] SERVER MEMBERS INTENT is enabled. Starting with welcome messages.")
+            try:
+                client.run(BOT_TOKEN)
+            except discord.PrivilegedIntentsRequired:
+                run_without_members_intent()
+        else:
+            run_without_members_intent()

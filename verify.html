@@ -1,0 +1,802 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Verification — keddoo.plm</title>
+  <meta name="description" content="Verify your Discord account to gain access to the keddoo.plm server.">
+  <meta name="theme-color" content="#06090f">
+  <meta name="robots" content="noindex">
+  <link rel="icon" type="image/png" href="/assets/server-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #06090f;
+      --bg-soft: #0a0f18;
+      --surface: #0e1420;
+      --line: rgba(255, 255, 255, 0.08);
+      --line-strong: rgba(255, 255, 255, 0.14);
+      --text: #eef4fb;
+      --text-2: #b7c3d3;
+      --muted: #8391a5;
+      --accent: #34e37d;
+      --accent-2: #2ecc71;
+      --accent-soft: rgba(52, 227, 125, 0.12);
+      --cyan: #38bdf8;
+      --red: #ef4444;
+      --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+      --font-body: "Inter", "Segoe UI", system-ui, sans-serif;
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      -webkit-text-size-adjust: 100%;
+    }
+
+    body {
+      min-height: 100vh;
+      min-height: 100dvh;
+      margin: 0;
+      padding: 32px 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 22px;
+      color: var(--text);
+      font-family: var(--font-body);
+      background:
+        radial-gradient(760px 520px at 12% 0%, rgba(52, 227, 125, 0.15), transparent 60%),
+        radial-gradient(820px 560px at 92% 8%, rgba(56, 189, 248, 0.14), transparent 62%),
+        radial-gradient(900px 620px at 50% 115%, rgba(52, 227, 125, 0.09), transparent 62%),
+        var(--bg);
+      overflow-x: hidden;
+    }
+
+    .bg-grid {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background-image:
+        linear-gradient(rgba(255, 255, 255, 0.032) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, 0.032) 1px, transparent 1px);
+      background-size: 54px 54px;
+      -webkit-mask-image: radial-gradient(ellipse 82% 72% at 50% 42%, #000 18%, transparent 76%);
+      mask-image: radial-gradient(ellipse 82% 72% at 50% 42%, #000 18%, transparent 76%);
+    }
+
+    .bg-orb {
+      position: fixed;
+      top: -180px;
+      left: 50%;
+      width: 620px;
+      height: 360px;
+      transform: translateX(-50%);
+      border-radius: 50%;
+      background: radial-gradient(closest-side, rgba(52, 227, 125, 0.16), transparent);
+      filter: blur(20px);
+      pointer-events: none;
+    }
+
+    .wrap {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 20px;
+    }
+
+    .card {
+      position: relative;
+      width: min(100%, 540px);
+      padding: 28px 32px 26px;
+      border-radius: 24px;
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      background: linear-gradient(180deg, rgba(17, 24, 38, 0.92), rgba(8, 13, 22, 0.94));
+      box-shadow:
+        0 30px 80px rgba(0, 0, 0, 0.55),
+        0 1px 0 rgba(255, 255, 255, 0.07) inset,
+        0 0 0 1px rgba(52, 227, 125, 0.03) inset;
+      -webkit-backdrop-filter: blur(18px);
+      backdrop-filter: blur(18px);
+      overflow: hidden;
+    }
+
+    .card::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, var(--accent), var(--cyan), transparent);
+      opacity: 0.9;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding-bottom: 18px;
+      margin-bottom: 22px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .brand-icon {
+      position: relative;
+      flex: none;
+      width: 54px;
+      height: 54px;
+      border-radius: 15px;
+      overflow: hidden;
+      background: #0b1220;
+      box-shadow:
+        0 10px 26px rgba(52, 227, 125, 0.16),
+        0 0 0 1px rgba(255, 255, 255, 0.08);
+    }
+
+    .brand-icon img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .brand-fallback {
+      display: none;
+      width: 100%;
+      height: 100%;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-display);
+      font-weight: 700;
+      font-size: 25px;
+      color: var(--accent);
+    }
+
+    .brand-icon.no-img img {
+      display: none;
+    }
+
+    .brand-icon.no-img .brand-fallback {
+      display: flex;
+    }
+
+    .brand-name {
+      font-family: var(--font-display);
+      font-weight: 700;
+      font-size: 19px;
+      letter-spacing: 0.2px;
+      line-height: 1.2;
+    }
+
+    .brand-sub {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin-top: 4px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    .brand-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 10px var(--accent);
+    }
+
+    .views {
+      min-height: 386px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+
+    .view {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      animation: rise 0.3s ease both;
+    }
+
+    .view[hidden] {
+      display: none !important;
+    }
+
+    .view-centered {
+      align-items: center;
+      text-align: center;
+    }
+
+    .view-loading {
+      padding: 16px 0 10px;
+    }
+
+    @keyframes rise {
+      from {
+        opacity: 0;
+        transform: translateY(8px);
+      }
+      to {
+        opacity: 1;
+        transform: none;
+      }
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 15px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(52, 227, 125, 0.24);
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      line-height: 1;
+    }
+
+    .pill-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+      box-shadow: 0 0 8px currentColor;
+    }
+
+    .pill-ok {
+      color: var(--accent);
+      background: var(--accent-soft);
+      border-color: rgba(52, 227, 125, 0.26);
+    }
+
+    .pill-err {
+      color: #fca5a5;
+      background: rgba(239, 68, 68, 0.1);
+      border-color: rgba(239, 68, 68, 0.26);
+    }
+
+    h1 {
+      margin: 0 0 13px;
+      font-family: var(--font-display);
+      font-weight: 700;
+      font-size: 28px;
+      line-height: 1.18;
+      letter-spacing: -0.02em;
+      color: var(--text);
+    }
+
+    .view-centered h1 {
+      margin-bottom: 10px;
+    }
+
+    .lead {
+      margin: 0 0 9px;
+      font-size: 15.5px;
+      line-height: 1.65;
+      color: #ccd7e5;
+    }
+
+    .muted {
+      margin: 0 0 24px;
+      font-size: 14.5px;
+      line-height: 1.65;
+      color: var(--muted);
+    }
+
+    .view-centered .lead {
+      max-width: 410px;
+    }
+
+    .view-centered .muted {
+      max-width: 400px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      width: 100%;
+      min-height: 52px;
+      padding: 13px 18px;
+      border-radius: 14px;
+      border: 1px solid transparent;
+      font-family: var(--font-body);
+      font-size: 15px;
+      font-weight: 600;
+      line-height: 1.2;
+      text-decoration: none;
+      cursor: pointer;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+      transition:
+        transform 0.15s ease,
+        box-shadow 0.2s ease,
+        background 0.2s ease,
+        border-color 0.2s ease,
+        color 0.2s ease;
+    }
+
+    .btn svg {
+      flex: none;
+      width: 21px;
+      height: 21px;
+    }
+
+    .btn-primary {
+      color: #fff;
+      background: linear-gradient(180deg, #5865f2, #4752c4);
+      border-color: rgba(255, 255, 255, 0.14);
+      box-shadow:
+        0 12px 28px rgba(88, 101, 242, 0.32),
+        0 1px 0 rgba(255, 255, 255, 0.16) inset;
+    }
+
+    .btn-primary:hover {
+      background: linear-gradient(180deg, #6772f5, #4d59d6);
+      transform: translateY(-1px);
+      box-shadow:
+        0 16px 34px rgba(88, 101, 242, 0.42),
+        0 1px 0 rgba(255, 255, 255, 0.18) inset;
+    }
+
+    .btn-primary:active {
+      transform: translateY(0);
+    }
+
+    .btn-ghost {
+      margin-top: 10px;
+      color: var(--text-2);
+      background: rgba(255, 255, 255, 0.04);
+      border-color: var(--line-strong);
+    }
+
+    .btn-ghost:hover {
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.07);
+    }
+
+    .btn:focus-visible,
+    a:focus-visible {
+      outline: 2px solid var(--cyan);
+      outline-offset: 3px;
+    }
+
+    .steps {
+      display: flex;
+      gap: 8px;
+      width: 100%;
+      margin-top: 18px;
+    }
+
+    .step {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding: 11px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.024);
+      color: var(--muted);
+      font-size: 11.5px;
+      line-height: 1.35;
+    }
+
+    .step-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    .fineprint {
+      width: 100%;
+      margin: 16px 0 0;
+      color: var(--muted);
+      font-size: 12.5px;
+      line-height: 1.55;
+      text-align: center;
+    }
+
+    .spinner {
+      width: 54px;
+      height: 54px;
+      margin-bottom: 22px;
+      border-radius: 50%;
+      border: 3px solid rgba(255, 255, 255, 0.09);
+      border-top-color: var(--accent);
+      border-right-color: var(--cyan);
+      box-shadow: 0 0 24px rgba(52, 227, 125, 0.16);
+      animation: spin 0.8s linear infinite;
+    }
+
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+
+    .status-badge {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 72px;
+      height: 72px;
+      margin: 2px 0 18px;
+      border-radius: 50%;
+      font-family: var(--font-display);
+      font-size: 32px;
+      font-weight: 700;
+    }
+
+    .status-ok {
+      color: #04140a;
+      background: linear-gradient(135deg, var(--accent), var(--cyan));
+      box-shadow:
+        0 14px 36px rgba(52, 227, 125, 0.28),
+        0 0 0 8px rgba(52, 227, 125, 0.08);
+    }
+
+    .status-ok svg {
+      width: 34px;
+      height: 34px;
+    }
+
+    .status-err {
+      color: #fecaca;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.32);
+      box-shadow:
+        0 14px 36px rgba(239, 68, 68, 0.16),
+        0 0 0 8px rgba(239, 68, 68, 0.06);
+    }
+
+    .page-footer {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      margin: 0;
+      color: #66758a;
+      font-size: 12px;
+      line-height: 1.5;
+      text-align: center;
+    }
+
+    .page-footer .sep {
+      opacity: 0.55;
+    }
+
+    @media (max-width: 520px) {
+      body {
+        padding: 20px 12px;
+        gap: 16px;
+      }
+
+      .card {
+        padding: 24px 20px 22px;
+        border-radius: 20px;
+      }
+
+      .brand {
+        gap: 12px;
+        padding-bottom: 15px;
+        margin-bottom: 18px;
+      }
+
+      .brand-icon {
+        width: 48px;
+        height: 48px;
+        border-radius: 13px;
+      }
+
+      .brand-name {
+        font-size: 17px;
+      }
+
+      .views {
+        min-height: 430px;
+      }
+
+      h1 {
+        font-size: 23px;
+      }
+
+      .lead {
+        font-size: 14.5px;
+      }
+
+      .muted {
+        font-size: 14px;
+      }
+
+      .steps {
+        flex-direction: column;
+        gap: 6px;
+        margin-top: 15px;
+      }
+
+      .step {
+        flex-direction: row;
+        align-items: center;
+        gap: 9px;
+        padding: 9px 11px;
+      }
+
+      .step-num {
+        flex: none;
+      }
+
+      .fineprint {
+        margin-top: 14px;
+        font-size: 12px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .view {
+        animation: none;
+      }
+
+      .btn {
+        transition: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="bg-orb" aria-hidden="true"></div>
+
+  <main class="wrap">
+    <section class="card" aria-live="polite">
+      <header class="brand">
+        <div class="brand-icon" id="brandIcon">
+          <img src="/assets/server-icon.png" alt="keddoo.plm" id="brandImg">
+          <span class="brand-fallback" aria-hidden="true">K</span>
+        </div>
+        <div class="brand-text">
+          <div class="brand-name">keddoo.plm</div>
+          <div class="brand-sub"><span class="brand-dot" aria-hidden="true"></span> Official verification portal</div>
+        </div>
+      </header>
+
+      <div class="views">
+        <div class="view" id="view-landing">
+          <span class="pill"><span class="pill-dot" aria-hidden="true"></span> Security check</span>
+          <h1>🔐 Verification Required</h1>
+          <p class="lead">Please click the Verify button above to verify that you're not a bot and gain access to our Discord server.</p>
+          <p class="muted">Thank you for helping us keep our community safe!</p>
+          <button class="btn btn-primary" id="btnVerify" type="button">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg>
+            <span>Verify with Discord</span>
+          </button>
+
+          <div class="steps" aria-label="How verification works">
+            <div class="step"><span class="step-num">1</span> Authorize with Discord</div>
+            <div class="step"><span class="step-num">2</span> Role assigned automatically</div>
+            <div class="step"><span class="step-num">3</span> Full server access</div>
+          </div>
+
+          <p class="fineprint">You'll be redirected to Discord and brought back here automatically.</p>
+        </div>
+
+        <div class="view view-centered view-loading" id="view-loading" hidden>
+          <div class="spinner" aria-hidden="true"></div>
+          <h1>Verifying your account...</h1>
+          <p class="muted">Checking your Discord login and assigning your Member role. This only takes a few seconds.</p>
+        </div>
+
+        <div class="view view-centered" id="view-success" hidden>
+          <div class="status-badge status-ok" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+          </div>
+          <span class="pill pill-ok"><span class="pill-dot" aria-hidden="true"></span> Verification complete</span>
+          <h1>✅ Success</h1>
+          <p class="lead">You have successfully verified in keddoo.plm!</p>
+          <p class="muted">You can close this page and go back to Discord.</p>
+          <a class="btn btn-primary" href="https://discord.com/channels/1585157440553619480/1585162262870495384" target="_blank" rel="noopener">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg>
+            <span>Open Discord</span>
+          </a>
+          <p class="fineprint">Your Member role is now active — you can access the whole server.</p>
+        </div>
+
+        <div class="view view-centered" id="view-error" hidden>
+          <div class="status-badge status-err" aria-hidden="true">!</div>
+          <span class="pill pill-err"><span class="pill-dot" aria-hidden="true"></span> Verification incomplete</span>
+          <h1>Verification failed</h1>
+          <p class="lead" id="errorText">Something went wrong. Please try again.</p>
+          <button class="btn btn-primary" id="btnRetry" type="button">Try again</button>
+          <a class="btn btn-ghost" href="https://discord.com/channels/1585157440553619480/1585162262870495384" target="_blank" rel="noopener">Open Discord</a>
+          <p class="fineprint">If the problem persists, open a ticket on the Discord server.</p>
+        </div>
+      </div>
+    </section>
+
+    <footer class="page-footer">
+      <span>© <span id="year">2026</span> keddoo.plm — Verification Portal</span>
+      <span class="sep" aria-hidden="true">•</span>
+      <span>Protected by Discord OAuth2</span>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      "use strict";
+
+      var CLIENT_ID = "1585156696001613969";
+      var STATE_KEY = "keddoo_verify_state";
+      var REDIRECT_URI = window.location.origin + "/verify";
+
+      var views = {
+        landing: document.getElementById("view-landing"),
+        loading: document.getElementById("view-loading"),
+        success: document.getElementById("view-success"),
+        error: document.getElementById("view-error")
+      };
+      var errorText = document.getElementById("errorText");
+      var yearEl = document.getElementById("year");
+      var brandImg = document.getElementById("brandImg");
+      var brandIcon = document.getElementById("brandIcon");
+
+      if (yearEl) {
+        yearEl.textContent = String(new Date().getFullYear());
+      }
+
+      if (brandImg && brandIcon) {
+        brandImg.addEventListener("error", function () {
+          brandIcon.classList.add("no-img");
+        });
+      }
+
+      function show(name) {
+        Object.keys(views).forEach(function (key) {
+          if (views[key]) {
+            views[key].hidden = key !== name;
+          }
+        });
+      }
+
+      function showError(message) {
+        if (errorText) {
+          errorText.textContent = message || "Something went wrong. Please try again.";
+        }
+        show("error");
+      }
+
+      function clearUrl() {
+        try {
+          window.history.replaceState(null, "", "/verify");
+        } catch (e) {}
+      }
+
+      function randomState() {
+        var bytes = new Uint8Array(16);
+        if (window.crypto && window.crypto.getRandomValues) {
+          window.crypto.getRandomValues(bytes);
+        } else {
+          for (var i = 0; i < bytes.length; i++) {
+            bytes[i] = Math.floor(Math.random() * 256);
+          }
+        }
+        return Array.prototype.map.call(bytes, function (b) {
+          return ("0" + b.toString(16)).slice(-2);
+        }).join("");
+      }
+
+      function startAuth() {
+        var state = randomState();
+        try {
+          window.sessionStorage.setItem(STATE_KEY, state);
+        } catch (e) {}
+        var params = new URLSearchParams();
+        params.set("client_id", CLIENT_ID);
+        params.set("response_type", "token");
+        params.set("redirect_uri", REDIRECT_URI);
+        params.set("scope", "identify");
+        params.set("state", state);
+        window.location.href = "https://discord.com/oauth2/authorize?" + params.toString();
+      }
+
+      async function submitToken(token) {
+        show("loading");
+        try {
+          var res = await fetch("/api/verify", {
+            method: "POST",
+            headers: {
+              "Authorization": "Bearer " + token,
+              "Accept": "application/json"
+            },
+            cache: "no-store"
+          });
+          var data = null;
+          try {
+            data = await res.json();
+          } catch (e) {}
+          if (res.ok && data && data.ok) {
+            show("success");
+          } else {
+            showError(data && data.error ? data.error : "We couldn't verify your account. Please try again.");
+          }
+        } catch (e) {
+          showError("Network error. Check your connection and try again.");
+        }
+      }
+
+      document.getElementById("btnVerify").addEventListener("click", startAuth);
+      document.getElementById("btnRetry").addEventListener("click", function () {
+        try {
+          window.sessionStorage.removeItem(STATE_KEY);
+        } catch (e) {}
+        startAuth();
+      });
+
+      (function init() {
+        var rawHash = window.location.hash ? window.location.hash.slice(1) : "";
+        var hash = new URLSearchParams(rawHash);
+        var token = hash.get("access_token");
+        var oauthError = hash.get("error");
+        var description = hash.get("error_description");
+
+        if (oauthError) {
+          clearUrl();
+          var friendly = oauthError === "access_denied"
+            ? "You cancelled the Discord authorization. Click try again when you're ready."
+            : (description || "Discord authorization failed. Please try again.");
+          showError(friendly);
+          return;
+        }
+
+        if (!token) {
+          show("landing");
+          return;
+        }
+
+        var returnedState = hash.get("state");
+        var savedState = null;
+        try {
+          savedState = window.sessionStorage.getItem(STATE_KEY);
+        } catch (e) {}
+
+        if (savedState && returnedState && savedState !== returnedState) {
+          clearUrl();
+          showError("Security check failed. Please try again.");
+          return;
+        }
+
+        try {
+          window.sessionStorage.removeItem(STATE_KEY);
+        } catch (e) {}
+        clearUrl();
+        submitToken(token);
+      })();
+    })();
+  </script>
+</body>
+</html>

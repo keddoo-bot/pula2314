@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: keddoo-bot
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    envVars:
+      - key: DISCORD_TOKEN
+        sync: false
+      - key: GUILD_ID
+        value: "1585157440553619480"
+      - key: PYTHON_VERSION
+        value: "3.12.7"
