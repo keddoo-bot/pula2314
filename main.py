@@ -45,6 +45,9 @@ VERIFY_CHANNEL = "✅・verify"
 VERIFY_PANEL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "verify_panel.json")
 CONTENT_ROLES = ["Member", "Client", "Support", "Moderator", "Admin", "Owner"]
 READONLY_ROLES = ["Member", "Client"]
+VOUCH_CHANNEL = "⭐・vouches"
+VOUCH_CHANNEL_ID = 1585162258219143188
+VOUCH_PANEL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vouch_panel.json")
 
 CATEGORY_ALIASES = {
     "✅ VERIFICATION": ["✅ VERIFICARE"],
@@ -273,6 +276,13 @@ def parse_topic(topic):
     return uid, claimed
 
 
+def get_vouch_channel(guild):
+    ch = discord.utils.get(guild.text_channels, name=VOUCH_CHANNEL)
+    if ch is None:
+        ch = guild.get_channel(VOUCH_CHANNEL_ID)
+    return ch if isinstance(ch, discord.TextChannel) else None
+
+
 class TicketPanelView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
@@ -391,6 +401,106 @@ class VerifyView(discord.ui.View):
             ephemeral=True,
             view=success_view,
         )
+
+
+class VouchModal(discord.ui.Modal, title="Leave a Vouch"):
+    product = discord.ui.TextInput(
+        label="Product bought",
+        placeholder="e.g. Rust External, Steam Gen, HWID Spoofer",
+        max_length=80,
+        required=True,
+    )
+    rating = discord.ui.TextInput(
+        label="Rating (1-5)",
+        placeholder="5",
+        min_length=1,
+        max_length=1,
+        required=True,
+    )
+    message = discord.ui.TextInput(
+        label="Your vouch",
+        style=discord.TextStyle.paragraph,
+        placeholder="Tell others how it went: delivery speed, support, product quality...",
+        max_length=500,
+        required=True,
+    )
+    proof = discord.ui.TextInput(
+        label="Proof link (optional)",
+        placeholder="https://imgur.com/... or order / ticket ID",
+        max_length=200,
+        required=False,
+    )
+
+    async def on_submit(self, interaction: discord.Interaction):
+        guild = interaction.guild
+        if guild is None:
+            await interaction.response.send_message("This only works on a server.", ephemeral=True)
+            return
+        raw_rating = str(self.rating.value).strip()
+        if not raw_rating.isdigit() or not (1 <= int(raw_rating) <= 5):
+            await interaction.response.send_message(
+                "Rating must be a number from 1 to 5. Click **Leave a Vouch** and try again.",
+                ephemeral=True,
+            )
+            return
+        stars = int(raw_rating)
+        product = str(self.product.value).strip()[:80]
+        message = str(self.message.value).strip()[:500]
+        proof = str(self.proof.value).strip()[:200]
+        channel = get_vouch_channel(guild)
+        if channel is None:
+            await interaction.response.send_message(
+                "The vouches channel is missing. Please tell an admin.", ephemeral=True)
+            return
+
+        await interaction.response.defer(ephemeral=True)
+
+        stars_display = "⭐" * stars + "☆" * (5 - stars)
+        embed = discord.Embed(
+            title=f"{stars_display}  {stars}/5",
+            description=message,
+            color=discord.Color.from_rgb(52, 227, 125),
+            timestamp=discord.utils.utcnow(),
+        )
+        embed.set_author(name=interaction.user.display_name, icon_url=interaction.user.display_avatar.url)
+        embed.add_field(name="🛒 Product", value=product, inline=True)
+        embed.add_field(name="⭐ Rating", value=f"{stars}/5", inline=True)
+        if proof:
+            proof_value = proof
+            if re.match(r"^https?://", proof, re.IGNORECASE):
+                proof_value = f"[View proof]({proof})"
+            embed.add_field(name="🔗 Proof", value=proof_value[:1024], inline=False)
+        embed.set_footer(text="keddoo.plm • Verified Vouch")
+
+        try:
+            posted = await channel.send(embed=embed)
+        except discord.HTTPException:
+            await interaction.followup.send(
+                "Could not post your vouch right now. Please try again later.", ephemeral=True)
+            return
+        try:
+            await posted.add_reaction("✅")
+        except discord.HTTPException:
+            pass
+        print(f"[+] new vouch from {interaction.user} ({interaction.user.id}) {stars}/5")
+        await interaction.followup.send(
+            f"✅ Thanks for your vouch! It has been posted in {channel.mention}.", ephemeral=True)
+
+
+class VouchPanelView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+        button = discord.ui.Button(
+            label="Leave a Vouch",
+            emoji="⭐",
+            style=discord.ButtonStyle.success,
+            custom_id="vouch_open",
+        )
+        button.callback = self.open_modal
+        self.add_item(button)
+
+    async def open_modal(self, interaction: discord.Interaction):
+        await interaction.response.send_modal(VouchModal())
 
 
 class TicketActionView(discord.ui.View):
@@ -819,6 +929,68 @@ async def ensure_verify(guild, roles):
         json.dump({"channel_id": ch.id, "message_id": msg.id}, f)
 
 
+def build_vouch_embed():
+    embed = discord.Embed(
+        title="⭐ Vouches — keddoo.plm",
+        description=(
+            "Bought something from us? Leave a vouch and let the community know how it went!\n\n"
+            "**How to vouch:**\n"
+            "1. Click **Leave a Vouch** below.\n"
+            "2. Fill in the product you bought and a rating from 1 to 5.\n"
+            "3. Write a short review about delivery, support and quality.\n"
+            "4. Add a proof link if you have one (optional).\n\n"
+            "Your vouch will be posted in this channel automatically."
+        ),
+        color=discord.Color.from_rgb(52, 227, 125),
+    )
+    embed.set_footer(text="keddoo.plm • Real vouches from real clients")
+    return embed
+
+
+async def ensure_vouch_panel(guild):
+    ch = get_vouch_channel(guild)
+    if ch is None:
+        print("[!] vouches channel not found")
+        return
+    embed = build_vouch_embed()
+    view = VouchPanelView()
+
+    msg = None
+    if os.path.exists(VOUCH_PANEL_FILE):
+        try:
+            with open(VOUCH_PANEL_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            msg = await ch.fetch_message(int(data.get("message_id", 0)))
+        except Exception:
+            msg = None
+    if msg is None:
+        try:
+            async for m in ch.history(limit=50):
+                if m.author != client.user or not m.components:
+                    continue
+                found = any(
+                    getattr(c, "custom_id", "") == "vouch_open"
+                    for row in m.components for c in row.children
+                )
+                if found:
+                    msg = m
+                    break
+        except Exception:
+            pass
+    if msg is None:
+        msg = await ch.send(embed=embed, view=view)
+        print(f"[+] vouch panel sent to #{VOUCH_CHANNEL}")
+    else:
+        await msg.edit(embed=embed, view=view)
+        print("[=] existing vouch panel updated")
+    with open(VOUCH_PANEL_FILE, "w", encoding="utf-8") as f:
+        json.dump({"channel_id": ch.id, "message_id": msg.id}, f)
+    try:
+        await msg.pin(reason="Vouch panel")
+    except discord.HTTPException:
+        pass
+
+
 async def setup(guild):
     print("\n=== ROLES ===")
     roles = {}
@@ -866,6 +1038,7 @@ async def setup(guild):
     await ensure_category(guild, TICKET_CATEGORY, staff_overwrites(guild, roles))
     await ensure_panel(guild)
     await ensure_rules(guild)
+    await ensure_vouch_panel(guild)
 
     try:
         await guild.edit(
@@ -886,6 +1059,7 @@ async def on_ready():
     client.add_view(TicketPanelView())
     client.add_view(TicketActionView())
     client.add_view(VerifyView())
+    client.add_view(VouchPanelView())
     if _ready_done:
         return
     guild = client.get_guild(GUILD_ID)
