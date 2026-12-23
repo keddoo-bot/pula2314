@@ -50,9 +50,16 @@ READONLY_ROLES = ["Member", "Client"]
 VOUCH_CHANNEL = "⭐・vouches"
 VOUCH_CHANNEL_ID = 1585162258219143188
 VOUCH_PANEL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vouch_panel.json")
+PRODUCTS_CHANNEL = "📦・products"
+PRODUCTS_PANEL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "products_panel.json")
+STORE_URL = "https://keddooplm.netlify.app"
 GIVEAWAY_CHANNEL = "🎁・giveaways"
 GIVEAWAY_CHANNEL_ID = 0
-GIVEAWAY_PANEL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "giveaway_panel.json")
+GIVEAWAY_PANEL_CHANNEL = "🎁・giveaway-panel"
+GIVEAWAY_PANEL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "giveaway_control_panel.json")
+GIVEAWAY_TEASER_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "giveaway_teaser.json")
+GIVEAWAY_TEASER = ("When we reach 100 members, I'll kick off the giveaway "
+                   "with 5 free keys for Internal Rob Run")
 GIVEAWAY_STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "giveaways.json")
 GIVEAWAYS = {}
 GIVEAWAY_TASKS = {}
@@ -67,6 +74,7 @@ CHANNEL_ALIASES = {
     "✅・verify": ["✅・verifica"],
     "📢・announcements": ["📢・anunturi"],
     "📜・rules": ["📜・regulament"],
+    "📦・products": ["📦・produse"],
     "🎫・open-ticket": ["🎫・deschide-ticket"],
     "📋・claimed-orders": ["📋・comenzi-preluate"],
 }
@@ -75,17 +83,17 @@ PUBLIC_STRUCTURE = [
     ("📢 INFO", [
         ("📢・announcements", "readonly"),
         ("📜・rules", "readonly"),
+        ("🎁・giveaways", "react"),
     ]),
     ("🛒 SHOP", [
+        ("📦・products", "readonly"),
         ("⭐・vouches", "react"),
-        ("🎁・giveaways", "react"),
     ]),
     ("🎫 SUPPORT", [
         ("🎫・open-ticket", "readonly"),
     ]),
     ("💬 COMMUNITY", [
         ("💬・general", "open"),
-        ("🗣️・off-topic", "open"),
     ]),
 ]
 
@@ -93,6 +101,7 @@ STAFF_CATEGORY = ("🔒 STAFF", [
     "💼・staff-chat",
     "📋・claimed-orders",
     "📁・logs",
+    "🎁・giveaway-panel",
 ])
 
 RULES_CHANNEL = "📜・rules"
@@ -287,6 +296,16 @@ def get_giveaway_channel(guild):
     ch = discord.utils.get(guild.text_channels, name=GIVEAWAY_CHANNEL)
     if ch is None and GIVEAWAY_CHANNEL_ID:
         ch = guild.get_channel(GIVEAWAY_CHANNEL_ID)
+    return ch if isinstance(ch, discord.TextChannel) else None
+
+
+def get_giveaway_panel_channel(guild):
+    ch = discord.utils.get(guild.text_channels, name=GIVEAWAY_PANEL_CHANNEL)
+    return ch if isinstance(ch, discord.TextChannel) else None
+
+
+def get_products_channel(guild):
+    ch = discord.utils.get(guild.text_channels, name=PRODUCTS_CHANNEL)
     return ch if isinstance(ch, discord.TextChannel) else None
 
 
@@ -1287,28 +1306,24 @@ def restore_giveaways():
 
 def build_giveaway_panel_embed():
     embed = discord.Embed(
-        title="🎁 Giveaways — keddoo.plm",
+        title="🎁 Giveaways — Staff Panel",
         description=(
-            "Want to host a giveaway for the community? It's easy!\n\n"
-            "**For staff:**\n"
+            "Staff only — this panel is hidden from regular members.\n\n"
+            "**How to start a giveaway:**\n"
             "1. Click **Start Giveaway** below.\n"
             "2. Enter the prize, duration in minutes and number of winners.\n"
-            "3. The bot posts the giveaway here automatically and picks the winners when time runs out.\n\n"
-            "**For members:**\n"
-            "• Click **Enter Giveaway** on any active giveaway to join.\n"
-            "• Click **Leave Giveaway** if you change your mind.\n\n"
-            "Good luck! 🍀"
+            "3. The bot posts the giveaway in #🎁・giveaways automatically and picks the winners when time runs out."
         ),
         color=discord.Color.from_rgb(241, 196, 15),
     )
-    embed.set_footer(text="keddoo.plm • Giveaways")
+    embed.set_footer(text="keddoo.plm • Staff Giveaways")
     return embed
 
 
 async def ensure_giveaway_panel(guild):
-    ch = get_giveaway_channel(guild)
+    ch = get_giveaway_panel_channel(guild)
     if ch is None:
-        print("[!] giveaways channel not found")
+        print("[!] giveaway staff panel channel not found")
         return
     embed = build_giveaway_panel_embed()
     view = GiveawayPanelView()
@@ -1337,14 +1352,155 @@ async def ensure_giveaway_panel(guild):
             pass
     if msg is None:
         msg = await ch.send(embed=embed, view=view)
-        print(f"[+] giveaway panel sent to #{GIVEAWAY_CHANNEL}")
+        print(f"[+] giveaway staff panel sent to #{GIVEAWAY_PANEL_CHANNEL}")
     else:
         await msg.edit(embed=embed, view=view)
-        print("[=] existing giveaway panel updated")
+        print("[=] existing giveaway staff panel updated")
     with open(GIVEAWAY_PANEL_FILE, "w", encoding="utf-8") as f:
         json.dump({"channel_id": ch.id, "message_id": msg.id}, f)
     try:
-        await msg.pin(reason="Giveaway panel")
+        await msg.pin(reason="Giveaway staff panel")
+    except discord.HTTPException:
+        pass
+
+
+def build_giveaway_teaser_embed():
+    embed = discord.Embed(
+        title="🎁 Giveaways — keddoo.plm",
+        description=GIVEAWAY_TEASER,
+        color=discord.Color.from_rgb(241, 196, 15),
+    )
+    embed.set_footer(text="keddoo.plm • Giveaways")
+    return embed
+
+
+async def ensure_giveaway_teaser(guild):
+    ch = get_giveaway_channel(guild)
+    if ch is None:
+        print("[!] giveaways channel not found")
+        return
+    embed = build_giveaway_teaser_embed()
+
+    msg = None
+    if os.path.exists(GIVEAWAY_TEASER_FILE):
+        try:
+            with open(GIVEAWAY_TEASER_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            msg = await ch.fetch_message(int(data.get("message_id", 0)))
+        except Exception:
+            msg = None
+    if msg is None:
+        try:
+            async for m in ch.history(limit=50):
+                if m.author != client.user:
+                    continue
+                has_start = any(
+                    getattr(c, "custom_id", "") == "giveaway_start"
+                    for row in m.components for c in row.children
+                )
+                has_teaser = any(
+                    (e.title or "") == "🎁 Giveaways — keddoo.plm"
+                    and (e.description or "").strip() == GIVEAWAY_TEASER
+                    for e in m.embeds
+                )
+                if has_start or has_teaser:
+                    msg = m
+                    break
+        except Exception:
+            pass
+    if msg is None:
+        msg = await ch.send(embed=embed)
+        print(f"[+] giveaway teaser sent to #{GIVEAWAY_CHANNEL}")
+    else:
+        await msg.edit(embed=embed, view=None)
+        print("[=] giveaway teaser updated")
+    with open(GIVEAWAY_TEASER_FILE, "w", encoding="utf-8") as f:
+        json.dump({"channel_id": ch.id, "message_id": msg.id}, f)
+    try:
+        await msg.pin(reason="Giveaway announcement")
+    except discord.HTTPException:
+        pass
+
+
+def build_store_embed():
+    embed = discord.Embed(
+        title="keddoo.plm — For the best, by the best",
+        description=("Premium products. Instant delivery.\n"
+                     "Browse the catalog, pick your plan and order directly on our website."),
+        color=discord.Color.from_rgb(52, 227, 125),
+    )
+    embed.add_field(name="🌐 Website", value=STORE_URL, inline=False)
+    embed.add_field(name="💳 Payment methods", value="PayPal · Card · Paysafecard · Revolut", inline=True)
+    embed.add_field(name="⚡ Delivery", value="Instant after payment", inline=True)
+    embed.set_footer(text="keddoo.plm — Official Store")
+    return embed
+
+
+def build_store_content():
+    return (
+        "# 📦 keddoo.plm — Official Store\n\n"
+        f"**🛒 Shop online:** {STORE_URL}\n\n"
+        "Premium digital products with **instant delivery**:\n"
+        "- 🎮 Steam Gen & Steam NFA\n"
+        "- 🛡️ HWID Spoofer & Reported HWID Spoofer\n"
+        "- 🧱 Rob Run External / Internal + Spoofer\n"
+        "- 🎯 Fortnite External\n"
+        "- 🔫 Rust External & Rust Internal\n\n"
+        "💳 **Payments:** PayPal · Card · Paysafecard · Revolut\n"
+        "🌍 **Currencies:** RON · EUR · USD (auto-detected)\n"
+        "⚡ **Instant delivery** after payment · 24/7 support in tickets\n\n"
+        "> Choose a product on the site, add it to your cart and place your order — "
+        "then open a ticket to finish payment and receive your product."
+    )
+
+
+class StoreLinkView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+        self.add_item(discord.ui.Button(
+            label="Open Store",
+            style=discord.ButtonStyle.link,
+            url=STORE_URL,
+        ))
+
+
+async def ensure_store_message(guild):
+    ch = get_products_channel(guild)
+    if ch is None:
+        print("[!] products channel not found")
+        return
+    content = build_store_content()
+    embed = build_store_embed()
+    view = StoreLinkView()
+
+    msg = None
+    if os.path.exists(PRODUCTS_PANEL_FILE):
+        try:
+            with open(PRODUCTS_PANEL_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            msg = await ch.fetch_message(int(data.get("message_id", 0)))
+        except Exception:
+            msg = None
+    if msg is None:
+        try:
+            async for m in ch.history(limit=50):
+                if m.author != client.user:
+                    continue
+                if any((e.title or "") == "keddoo.plm — For the best, by the best" for e in m.embeds):
+                    msg = m
+                    break
+        except Exception:
+            pass
+    if msg is None:
+        msg = await ch.send(content=content, embed=embed, view=view)
+        print(f"[+] store panel sent to #{PRODUCTS_CHANNEL}")
+    else:
+        await msg.edit(content=content, embed=embed, view=view)
+        print("[=] existing store panel updated")
+    with open(PRODUCTS_PANEL_FILE, "w", encoding="utf-8") as f:
+        json.dump({"channel_id": ch.id, "message_id": msg.id}, f)
+    try:
+        await msg.pin(reason="Store panel")
     except discord.HTTPException:
         pass
 
@@ -1390,14 +1546,17 @@ async def setup(guild):
         await ensure_voice_channel(guild, vc_name, voice_cat)
 
     staff_cat = await ensure_category(guild, STAFF_CATEGORY[0], staff_overwrites(guild, roles))
+    staff_ow = staff_overwrites(guild, roles)
     for ch_name in STAFF_CATEGORY[1]:
-        await ensure_text_channel(guild, ch_name, staff_cat, overwrites=None)
+        await ensure_text_channel(guild, ch_name, staff_cat, overwrites=staff_ow)
 
     await ensure_category(guild, TICKET_CATEGORY, staff_overwrites(guild, roles))
     await ensure_panel(guild)
     await ensure_rules(guild)
+    await ensure_store_message(guild)
     await ensure_vouch_panel(guild)
     await ensure_giveaway_panel(guild)
+    await ensure_giveaway_teaser(guild)
 
     try:
         await guild.edit(
