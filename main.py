@@ -2,7 +2,9 @@ import asyncio
 import io
 import json
 import os
+import random
 import re
+import secrets
 import sys
 import time
 
@@ -48,6 +50,13 @@ READONLY_ROLES = ["Member", "Client"]
 VOUCH_CHANNEL = "⭐・vouches"
 VOUCH_CHANNEL_ID = 1585162258219143188
 VOUCH_PANEL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vouch_panel.json")
+GIVEAWAY_CHANNEL = "🎁・giveaways"
+GIVEAWAY_CHANNEL_ID = 0
+GIVEAWAY_PANEL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "giveaway_panel.json")
+GIVEAWAY_STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "giveaways.json")
+GIVEAWAYS = {}
+GIVEAWAY_TASKS = {}
+_giveaways_restored = False
 
 CATEGORY_ALIASES = {
     "✅ VERIFICATION": ["✅ VERIFICARE"],
@@ -58,9 +67,6 @@ CHANNEL_ALIASES = {
     "✅・verify": ["✅・verifica"],
     "📢・announcements": ["📢・anunturi"],
     "📜・rules": ["📜・regulament"],
-    "💲・pricing": ["💲・preturi"],
-    "💳・payments": ["💳・plati"],
-    "📦・products": ["📦・produse"],
     "🎫・open-ticket": ["🎫・deschide-ticket"],
     "📋・claimed-orders": ["📋・comenzi-preluate"],
 }
@@ -69,13 +75,10 @@ PUBLIC_STRUCTURE = [
     ("📢 INFO", [
         ("📢・announcements", "readonly"),
         ("📜・rules", "readonly"),
-        ("💲・pricing", "readonly"),
-        ("💳・payments", "readonly"),
-        ("👋・welcome", "readonly"),
     ]),
     ("🛒 SHOP", [
-        ("📦・products", "readonly"),
         ("⭐・vouches", "react"),
+        ("🎁・giveaways", "react"),
     ]),
     ("🎫 SUPPORT", [
         ("🎫・open-ticket", "readonly"),
@@ -92,7 +95,6 @@ STAFF_CATEGORY = ("🔒 STAFF", [
     "📁・logs",
 ])
 
-WELCOME_CHANNEL = "👋・welcome"
 RULES_CHANNEL = "📜・rules"
 RULES_PANEL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rules_panel.json")
 VOICE_CATEGORY = ("🔊 VOICE", [
@@ -103,9 +105,7 @@ VOICE_CATEGORY = ("🔊 VOICE", [
     "🔊・Room 5",
 ])
 
-intents = discord.Intents.default()
-intents.members = True
-client = discord.Client(intents=intents)
+client = discord.Client(intents=discord.Intents.default())
 _ready_done = False
 _health_task = None
 
@@ -280,6 +280,13 @@ def get_vouch_channel(guild):
     ch = discord.utils.get(guild.text_channels, name=VOUCH_CHANNEL)
     if ch is None:
         ch = guild.get_channel(VOUCH_CHANNEL_ID)
+    return ch if isinstance(ch, discord.TextChannel) else None
+
+
+def get_giveaway_channel(guild):
+    ch = discord.utils.get(guild.text_channels, name=GIVEAWAY_CHANNEL)
+    if ch is None and GIVEAWAY_CHANNEL_ID:
+        ch = guild.get_channel(GIVEAWAY_CHANNEL_ID)
     return ch if isinstance(ch, discord.TextChannel) else None
 
 
@@ -501,6 +508,178 @@ class VouchPanelView(discord.ui.View):
 
     async def open_modal(self, interaction: discord.Interaction):
         await interaction.response.send_modal(VouchModal())
+
+
+class StartGiveawayModal(discord.ui.Modal, title="Start a Giveaway"):
+    prize = discord.ui.TextInput(
+        label="Prize",
+        placeholder="e.g. Rust External 1 month",
+        max_length=100,
+        required=True,
+    )
+    duration = discord.ui.TextInput(
+        label="Duration (minutes)",
+        placeholder="e.g. 60",
+        min_length=1,
+        max_length=5,
+        required=True,
+    )
+    winners = discord.ui.TextInput(
+        label="Number of winners",
+        placeholder="1",
+        default="1",
+        max_length=2,
+        required=True,
+    )
+    description = discord.ui.TextInput(
+        label="Description (optional)",
+        style=discord.TextStyle.paragraph,
+        placeholder="Extra details about the prize or requirements...",
+        max_length=300,
+        required=False,
+    )
+
+    async def on_submit(self, interaction: discord.Interaction):
+        guild = interaction.guild
+        if guild is None:
+            await interaction.response.send_message("This only works on a server.", ephemeral=True)
+            return
+        if not has_staff(interaction.user):
+            await interaction.response.send_message(
+                "Only staff can start giveaways.", ephemeral=True)
+            return
+        prize = str(self.prize.value).strip()[:100]
+        raw_duration = str(self.duration.value).strip()
+        raw_winners = str(self.winners.value).strip() or "1"
+        if not prize:
+            await interaction.response.send_message("Please enter a prize.", ephemeral=True)
+            return
+        if not raw_duration.isdigit() or not (1 <= int(raw_duration) <= 10080):
+            await interaction.response.send_message(
+                "Duration must be a number of minutes between 1 and 10080 (7 days).",
+                ephemeral=True)
+            return
+        if not raw_winners.isdigit() or not (1 <= int(raw_winners) <= 10):
+            await interaction.response.send_message(
+                "Number of winners must be between 1 and 10.", ephemeral=True)
+            return
+        channel = get_giveaway_channel(guild)
+        if channel is None:
+            await interaction.response.send_message(
+                "The giveaways channel is missing. Please tell an admin.", ephemeral=True)
+            return
+
+        await interaction.response.defer(ephemeral=True)
+
+        gid = secrets.token_hex(5)
+        minutes = int(raw_duration)
+        ends_at = time.time() + minutes * 60
+        state = {
+            "channel_id": channel.id,
+            "message_id": 0,
+            "guild_id": guild.id,
+            "prize": prize,
+            "description": str(self.description.value or "").strip()[:300],
+            "winners": int(raw_winners),
+            "ends_at": ends_at,
+            "host_id": interaction.user.id,
+            "host_name": getattr(interaction.user, "display_name", str(interaction.user)),
+            "entrants": [],
+        }
+        embed = build_giveaway_embed(state)
+        view = GiveawayEntryView(gid)
+        try:
+            posted = await channel.send(embed=embed, view=view)
+        except discord.HTTPException:
+            await interaction.followup.send(
+                "Could not start the giveaway right now. Please try again later.", ephemeral=True)
+            return
+        state["message_id"] = posted.id
+        GIVEAWAYS[gid] = state
+        save_giveaways()
+        GIVEAWAY_TASKS[gid] = asyncio.create_task(finish_giveaway(gid, minutes * 60))
+        print(f"[+] giveaway started: {prize} ({minutes}m, {raw_winners} winners) in #{channel.name}")
+        await interaction.followup.send(
+            f"🎉 Giveaway started in {channel.mention}! It ends <t:{int(ends_at)}:R>.",
+            ephemeral=True)
+
+
+class GiveawayEntryView(discord.ui.View):
+    def __init__(self, giveaway_id, disabled=False):
+        super().__init__(timeout=None)
+        enter = discord.ui.Button(
+            label="Enter Giveaway",
+            emoji="🎉",
+            style=discord.ButtonStyle.success,
+            custom_id=f"giveaway_enter:{giveaway_id}",
+            disabled=disabled,
+        )
+        enter.callback = self.enter
+        leave = discord.ui.Button(
+            label="Leave Giveaway",
+            style=discord.ButtonStyle.secondary,
+            custom_id=f"giveaway_leave:{giveaway_id}",
+            disabled=disabled,
+        )
+        leave.callback = self.leave
+        self.giveaway_id = giveaway_id
+        self.add_item(enter)
+        self.add_item(leave)
+
+    async def enter(self, interaction: discord.Interaction):
+        state = GIVEAWAYS.get(self.giveaway_id)
+        if state is None or time.time() >= float(state.get("ends_at", 0)):
+            await interaction.response.send_message(
+                "This giveaway has ended.", ephemeral=True)
+            return
+        entrants = state.setdefault("entrants", [])
+        if interaction.user.id in entrants:
+            await interaction.response.send_message(
+                f"You're already entered in the **{state['prize']}** giveaway. Good luck!",
+                ephemeral=True)
+            return
+        entrants.append(interaction.user.id)
+        save_giveaways()
+        await interaction.response.send_message(
+            f"🎉 You're entered in the **{state['prize']}** giveaway! Good luck!",
+            ephemeral=True)
+
+    async def leave(self, interaction: discord.Interaction):
+        state = GIVEAWAYS.get(self.giveaway_id)
+        if state is None or time.time() >= float(state.get("ends_at", 0)):
+            await interaction.response.send_message(
+                "This giveaway has ended.", ephemeral=True)
+            return
+        entrants = state.setdefault("entrants", [])
+        if interaction.user.id not in entrants:
+            await interaction.response.send_message(
+                "You're not entered in this giveaway.", ephemeral=True)
+            return
+        entrants.remove(interaction.user.id)
+        save_giveaways()
+        await interaction.response.send_message(
+            "You left the giveaway. You can enter again any time before it ends.",
+            ephemeral=True)
+
+
+class GiveawayPanelView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+        button = discord.ui.Button(
+            label="Start Giveaway",
+            emoji="🎁",
+            style=discord.ButtonStyle.primary,
+            custom_id="giveaway_start",
+        )
+        button.callback = self.start
+        self.add_item(button)
+
+    async def start(self, interaction: discord.Interaction):
+        if not has_staff(interaction.user):
+            await interaction.response.send_message(
+                "Only staff can start giveaways.", ephemeral=True)
+            return
+        await interaction.response.send_modal(StartGiveawayModal())
 
 
 class TicketActionView(discord.ui.View):
@@ -991,6 +1170,185 @@ async def ensure_vouch_panel(guild):
         pass
 
 
+def build_giveaway_embed(state, ended=False, winners=None):
+    ends_at = int(float(state.get("ends_at", 0)))
+    prize = str(state.get("prize", "Giveaway"))[:256]
+    winners_count = int(state.get("winners", 1))
+    description = str(state.get("description", "") or "").strip()
+    if ended:
+        embed = discord.Embed(
+            title=f"🎁 GIVEAWAY ENDED — {prize}",
+            color=discord.Color.from_rgb(120, 130, 145),
+        )
+        parts = []
+        if description:
+            parts.append(description)
+        if winners:
+            parts.append("**Winners:** " + ", ".join(f"<@{uid}>" for uid in winners))
+        else:
+            parts.append("**Winners:** No entries — no winners this time.")
+        embed.description = "\n\n".join(parts)
+        embed.add_field(name="🎁 Prize", value=prize, inline=True)
+        embed.add_field(name="👑 Winners", value=str(winners_count), inline=True)
+        embed.add_field(name="🏁 Ended", value=f"<t:{ends_at}:f>", inline=True)
+    else:
+        embed = discord.Embed(
+            title=f"🎁 GIVEAWAY — {prize}",
+            description=((description + "\n\n") if description else "") +
+                        "Click **Enter Giveaway** below to participate!\nGood luck! 🍀",
+            color=discord.Color.from_rgb(241, 196, 15),
+        )
+        embed.add_field(name="🎁 Prize", value=prize, inline=True)
+        embed.add_field(name="👑 Winners", value=str(winners_count), inline=True)
+        embed.add_field(name="⏳ Ends", value=f"<t:{ends_at}:R>\n<t:{ends_at}:f>", inline=False)
+    host_name = str(state.get("host_name", "") or "").strip()
+    if host_name:
+        embed.add_field(name="🎤 Hosted by", value=host_name[:1024], inline=True)
+    embed.set_footer(text="keddoo.plm • Giveaways")
+    return embed
+
+
+def save_giveaways():
+    try:
+        with open(GIVEAWAY_STATE_FILE, "w", encoding="utf-8") as f:
+            json.dump(GIVEAWAYS, f, indent=2)
+    except OSError as exc:
+        print(f"[!] couldn't save giveaways: {exc}")
+
+
+def load_giveaways():
+    GIVEAWAYS.clear()
+    if not os.path.exists(GIVEAWAY_STATE_FILE):
+        return
+    try:
+        with open(GIVEAWAY_STATE_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            for gid, state in data.items():
+                if isinstance(state, dict):
+                    state.setdefault("entrants", [])
+                    GIVEAWAYS[str(gid)] = state
+    except Exception as exc:
+        print(f"[!] couldn't load giveaways: {exc}")
+
+
+async def finish_giveaway(gid, delay=0):
+    state = GIVEAWAYS.get(gid)
+    if state is None:
+        return
+    try:
+        if delay and delay > 0:
+            await asyncio.sleep(delay)
+        channel = client.get_channel(int(state["channel_id"]))
+        if channel is None:
+            channel = await client.fetch_channel(int(state["channel_id"]))
+        entrants = [int(uid) for uid in state.get("entrants", [])]
+        winners_count = int(state.get("winners", 1))
+        winners = random.sample(entrants, min(winners_count, len(entrants))) if entrants else []
+        try:
+            msg = await channel.fetch_message(int(state["message_id"]))
+            await msg.edit(
+                embed=build_giveaway_embed(state, ended=True, winners=winners),
+                view=GiveawayEntryView(gid, disabled=True),
+            )
+        except discord.HTTPException as exc:
+            print(f"[!] couldn't update giveaway message {gid}: {exc}")
+        if winners:
+            mentions = ", ".join(f"<@{uid}>" for uid in winners)
+            announce = f"🎉 Congratulations {mentions}! You won **{state['prize']}**!"
+        else:
+            announce = f"The giveaway for **{state['prize']}** ended with no entries."
+        await channel.send(announce, allowed_mentions=discord.AllowedMentions(users=True))
+        print(f"[+] giveaway ended: {state['prize']} — winners: {winners}")
+    except asyncio.CancelledError:
+        GIVEAWAY_TASKS.pop(gid, None)
+        raise
+    except Exception as exc:
+        print(f"[!] giveaway {gid} failed to finish: {exc}")
+    GIVEAWAYS.pop(gid, None)
+    GIVEAWAY_TASKS.pop(gid, None)
+    save_giveaways()
+
+
+def restore_giveaways():
+    load_giveaways()
+    if not GIVEAWAYS:
+        return
+    now = time.time()
+    for gid, state in list(GIVEAWAYS.items()):
+        try:
+            client.add_view(GiveawayEntryView(gid))
+        except Exception as exc:
+            print(f"[!] couldn't restore giveaway view {gid}: {exc}")
+        delay = max(0.0, float(state.get("ends_at", 0)) - now)
+        GIVEAWAY_TASKS[gid] = asyncio.create_task(finish_giveaway(gid, delay))
+    print(f"[i] restored {len(GIVEAWAYS)} active giveaway(s)")
+
+
+def build_giveaway_panel_embed():
+    embed = discord.Embed(
+        title="🎁 Giveaways — keddoo.plm",
+        description=(
+            "Want to host a giveaway for the community? It's easy!\n\n"
+            "**For staff:**\n"
+            "1. Click **Start Giveaway** below.\n"
+            "2. Enter the prize, duration in minutes and number of winners.\n"
+            "3. The bot posts the giveaway here automatically and picks the winners when time runs out.\n\n"
+            "**For members:**\n"
+            "• Click **Enter Giveaway** on any active giveaway to join.\n"
+            "• Click **Leave Giveaway** if you change your mind.\n\n"
+            "Good luck! 🍀"
+        ),
+        color=discord.Color.from_rgb(241, 196, 15),
+    )
+    embed.set_footer(text="keddoo.plm • Giveaways")
+    return embed
+
+
+async def ensure_giveaway_panel(guild):
+    ch = get_giveaway_channel(guild)
+    if ch is None:
+        print("[!] giveaways channel not found")
+        return
+    embed = build_giveaway_panel_embed()
+    view = GiveawayPanelView()
+
+    msg = None
+    if os.path.exists(GIVEAWAY_PANEL_FILE):
+        try:
+            with open(GIVEAWAY_PANEL_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            msg = await ch.fetch_message(int(data.get("message_id", 0)))
+        except Exception:
+            msg = None
+    if msg is None:
+        try:
+            async for m in ch.history(limit=50):
+                if m.author != client.user or not m.components:
+                    continue
+                found = any(
+                    getattr(c, "custom_id", "") == "giveaway_start"
+                    for row in m.components for c in row.children
+                )
+                if found:
+                    msg = m
+                    break
+        except Exception:
+            pass
+    if msg is None:
+        msg = await ch.send(embed=embed, view=view)
+        print(f"[+] giveaway panel sent to #{GIVEAWAY_CHANNEL}")
+    else:
+        await msg.edit(embed=embed, view=view)
+        print("[=] existing giveaway panel updated")
+    with open(GIVEAWAY_PANEL_FILE, "w", encoding="utf-8") as f:
+        json.dump({"channel_id": ch.id, "message_id": msg.id}, f)
+    try:
+        await msg.pin(reason="Giveaway panel")
+    except discord.HTTPException:
+        pass
+
+
 async def setup(guild):
     print("\n=== ROLES ===")
     roles = {}
@@ -1039,6 +1397,7 @@ async def setup(guild):
     await ensure_panel(guild)
     await ensure_rules(guild)
     await ensure_vouch_panel(guild)
+    await ensure_giveaway_panel(guild)
 
     try:
         await guild.edit(
@@ -1052,7 +1411,7 @@ async def setup(guild):
 
 @client.event
 async def on_ready():
-    global _ready_done, _health_task
+    global _ready_done, _health_task, _giveaways_restored
     print(f"Logged in as {client.user} (ID: {client.user.id})")
     if _health_task is None and os.environ.get("PORT"):
         _health_task = asyncio.create_task(start_health_server())
@@ -1060,6 +1419,10 @@ async def on_ready():
     client.add_view(TicketActionView())
     client.add_view(VerifyView())
     client.add_view(VouchPanelView())
+    client.add_view(GiveawayPanelView())
+    if not _giveaways_restored:
+        _giveaways_restored = True
+        restore_giveaways()
     if _ready_done:
         return
     guild = client.get_guild(GUILD_ID)
@@ -1100,105 +1463,8 @@ async def on_message(message):
         pass
 
 
-def find_welcome_image():
-    base = os.path.dirname(os.path.abspath(__file__))
-    for fname in sorted(os.listdir(base)):
-        low = fname.lower()
-        if low.startswith("welcome.") and low.rsplit(".", 1)[-1] in ("png", "jpg", "jpeg", "webp", "gif"):
-            return os.path.join(base, fname)
-    return None
-
-
-@client.event
-async def on_member_join(member):
-    guild = member.guild
-    if guild is None or guild.id != GUILD_ID:
-        return
-    ch = discord.utils.get(guild.text_channels, name=WELCOME_CHANNEL)
-    if ch is None:
-        return
-    verify_ch = discord.utils.get(guild.text_channels, name=VERIFY_CHANNEL)
-    step = f"\n• Verify in {verify_ch.mention} to unlock the server" if verify_ch else ""
-    embed = discord.Embed(
-        title="Welcome to keddoo.plm! 🎉",
-        description=(f"Hey {member.mention}, welcome to the server!\n\n"
-                     f"You are member **#{guild.member_count}**{step}\n"
-                     "• Open a ticket for orders or support\n"
-                     "• Read the rules and enjoy your stay"),
-        color=discord.Color.from_rgb(52, 152, 219),
-    )
-    embed.set_author(name=member.name, icon_url=member.display_avatar.url)
-    embed.set_thumbnail(url=member.display_avatar.url)
-    embed.set_footer(text="keddoo.plm Community")
-    img = find_welcome_image()
-    if img:
-        fname = os.path.basename(img)
-        embed.set_image(url=f"attachment://{fname}")
-        await ch.send(content=member.mention, embed=embed, file=discord.File(img, filename=fname))
-    else:
-        await ch.send(content=member.mention, embed=embed)
-
-
-def members_intent_enabled():
-    try:
-        import aiohttp
-    except Exception:
-        return False
-
-    async def probe():
-        intents = discord.Intents.default()
-        intents.members = True
-        try:
-            async with aiohttp.ClientSession() as session:
-                async with session.ws_connect(
-                        "wss://gateway.discord.gg/?v=10&encoding=json", timeout=15) as ws:
-                    await ws.receive_json(timeout=15)
-                    await ws.send_json({"op": 2, "d": {
-                        "token": BOT_TOKEN,
-                        "intents": intents.value,
-                        "properties": {"os": "Windows", "browser": "KEDO", "device": "KEDO"},
-                    }})
-                    for _ in range(4):
-                        msg = await ws.receive(timeout=10)
-                        if msg.type == aiohttp.WSMsgType.TEXT:
-                            data = json.loads(msg.data)
-                            if data.get("op") == 0 and data.get("t") == "READY":
-                                return True
-                            if data.get("op") == 9:
-                                return False
-                        elif msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSING, aiohttp.WSMsgType.CLOSED):
-                            return False
-        except Exception:
-            return False
-        return False
-
-    ok = asyncio.run(probe())
-    time.sleep(6)
-    return ok
-
-
-def run_without_members_intent():
-    global client
-    fallback = discord.Client(intents=discord.Intents.default())
-    for handler in (on_ready, on_member_join, on_message):
-        fallback.event(handler)
-    client = fallback
-    print("[!] SERVER MEMBERS INTENT is OFF in the Developer Portal.")
-    print("    Running without it: verify + ticket buttons work, welcome-on-join is skipped.")
-    print("    To enable welcome messages: Developer Portal -> KEDO -> Bot ->")
-    print("    Privileged Gateway Intents -> SERVER MEMBERS INTENT -> Save -> restart.")
-    client.run(BOT_TOKEN)
-
-
 if __name__ == "__main__":
     if BOT_TOKEN.startswith("PUNE") or not GUILD_ID:
         print("Set DISCORD_TOKEN and GUILD_ID (environment variables or directly in script).")
     else:
-        if members_intent_enabled():
-            print("[+] SERVER MEMBERS INTENT is enabled. Starting with welcome messages.")
-            try:
-                client.run(BOT_TOKEN)
-            except discord.PrivilegedIntentsRequired:
-                run_without_members_intent()
-        else:
-            run_without_members_intent()
+        client.run(BOT_TOKEN)
